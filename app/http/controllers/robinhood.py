@@ -103,6 +103,10 @@ async def _run_login(fresh: bool, redirect_uri: str) -> None:
             message = "The sign-in was not finished within 10 minutes. Start again."
         elif "state" in str(leaf).lower() and "mismatch" in str(leaf).lower():
             message = "That address belongs to a different sign-in. Start again and use the newest link."
+        elif "invalid_grant" in str(leaf):
+            message = ("Robinhood refused the sign-in code (invalid_grant). A code works once and only for a short time. "
+                       "Press Connect Robinhood again, approve, then copy the 127.0.0.1 address and come straight back: "
+                       "this page finishes by itself.")
         elif "redirect" in str(leaf).lower() and redirect_uri != config.OAUTH_LOOPBACK_REDIRECT_URI:
             message = (f"Robinhood did not accept the return address {redirect_uri}. "
                        f"Set OAUTH_REDIRECT_URI={config.OAUTH_LOOPBACK_REDIRECT_URI} in .env, restart, "

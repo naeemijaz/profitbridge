@@ -784,14 +784,30 @@
     } }, icon("copy"), "Paste & finish") : null;
     // Pasting into the box finishes by itself.
     input.addEventListener("paste", () => setTimeout(() => { if (/[?&](code|error)=/.test(input.value)) finish(); }, 0));
+    // Coming back to this tab with the address already copied finishes by itself too: Robinhood's
+    // code only lives a short time, so every second saved matters. (The browser asks once for
+    // clipboard access; if it is refused, the button and the box still work.)
+    let tried = "";
+    async function fromClipboard() {
+      if (!document.contains(form)) { window.removeEventListener("focus", fromClipboard); document.removeEventListener("visibilitychange", onVisible); return; }
+      if (btn.disabled || !navigator.clipboard || !navigator.clipboard.readText) return;
+      try {
+        const text = (await navigator.clipboard.readText()).trim();
+        if (text && text !== tried && /127\.0\.0\.1:\d+\/callback\?.*(code|error)=/.test(text)) { tried = text; input.value = text; finish(); }
+      } catch (ex) { /* no clipboard permission: the person pastes by hand */ }
+    }
+    function onVisible() { if (document.visibilityState === "visible") fromClipboard(); }
+    window.addEventListener("focus", fromClipboard);
+    document.addEventListener("visibilitychange", onVisible);
     const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-    return h("form", { class: "paste-box", onsubmit: (e) => { e.preventDefault(); finish(); } },
+    const form = h("form", { class: "paste-box", onsubmit: (e) => { e.preventDefault(); finish(); } },
       h("div", { class: "paste-help" }, local
         ? [h("b", null, "Did the browser end on a page that will not load?"), " Copy the whole address from that tab's address bar and paste it here."]
         : [h("b", null, "After you approve, Robinhood opens a page at 127.0.0.1 that says it can't be reached. That is expected."),
-           " Copy the whole address from that tab's address bar (it starts with http://127.0.0.1:8765/callback?code=), then press ",
-           h("b", null, "Paste & finish"), " or paste it below."]),
+           " Copy the whole address from that tab's address bar (it starts with http://127.0.0.1:8765/callback?code=) and come straight back to this tab: it finishes by itself. Otherwise press ",
+           h("b", null, "Paste & finish"), " or paste it below. Be quick: Robinhood's code expires within about a minute."]),
       h("div", { class: "paste-row" }, input, pasteBtn, btn));
+    return form;
   }
 
   // The last step of the Robinhood sign-in, as the person will see it.

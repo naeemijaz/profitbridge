@@ -223,8 +223,12 @@ async def login(
 
     catcher = None if (manual or public) else _CallbackCatcher(config.OAUTH_CALLBACK_PORT)
 
+    link_given_at: list[float] = []
+
     async def redirect_handler(authorization_url: str) -> None:
         nonlocal catcher
+        link_given_at.append(time.time())
+        log.info("Robinhood sign-in link created (returns to %s)", redirect_uri)
         if catcher:
             try:
                 await catcher.start()
@@ -280,6 +284,8 @@ async def login(
             raise RuntimeError(f"Robinhood login failed: {query.get('error')} {query.get('error_description', '')}")
         if "code" not in query:
             raise RuntimeError("No ?code= found in the redirected URL.")
+        waited = time.time() - link_given_at[-1] if link_given_at else 0.0
+        log.info("Robinhood code received %.0f s after the sign-in link was created; exchanging it now", waited)
         return AuthorizationCodeResult(code=query["code"], state=query.get("state"), iss=query.get("iss"))
 
     provider = OAuthClientProvider(
