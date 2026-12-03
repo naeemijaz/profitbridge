@@ -771,6 +771,9 @@
   // and finishes. There is no text box to fill in.
   const IS_LOCAL = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   // Robinhood's return address in any form: on 127.0.0.1 / localhost, or with this site's name put in its place.
+  // On a hosted install the webhook address is this site's own address, whatever PUBLIC_URL says
+  // (a quick tunnel started by mistake would otherwise show a temporary address).
+  const hookUrl = (fromServer) => (IS_LOCAL ? fromServer : `${location.origin}/webhook`);
   const RH_RETURN_RE = /\/callback\?.*(code|error)=/;
 
   function clipboardFinish(onState) {
@@ -3214,7 +3217,9 @@
     const nextIndex = s.steps.findIndex((x) => !x.done);
     const stepsCard = card("Getting to live trading", `${done} of ${s.steps.length} steps done`, h("div", { class: "card-body" },
       h("div", { class: "progress", style: { marginBottom: "14px" } }, h("i", { style: { width: `${(done / s.steps.length) * 100}%` } })),
-      h("div", { class: "steps-list" }, s.steps.map((st, i) => h("div", { class: `step ${st.done ? "done" : i === nextIndex ? "next" : ""}` },
+      h("div", { class: "steps-list" }, s.steps.map((st) => (st.id === "public" && !IS_LOCAL
+        ? { ...st, done: true, title: "Public address", text: "This site is on the internet already. TradingView reaches it at its /webhook address." } : st))
+        .map((st, i) => h("div", { class: `step ${st.done ? "done" : i === nextIndex ? "next" : ""}` },
         h("span", { class: "step-num" }, st.done ? icon("check") : String(i + 1)),
         h("div", { class: "step-body" }, h("b", null, st.title), h("p", null, st.text)),
         st.done ? h("span", { class: "badge tone-green" }, "Done") : h("a", { class: `btn sm ${i === nextIndex ? "primary" : ""}`, href: st.link }, st.action))))));
@@ -3265,18 +3270,32 @@
       !tun.installed ? h("div", { class: "small muted" }, "cloudflared is not installed. Run ", h("span", { class: "mono" }, "winget install Cloudflare.cloudflared"), " in a terminal, then restart start.bat.") : null,
       h("div", { class: "flex between" }, h("span", { class: "small muted" }, "Start the tunnel together with the bridge"), autoSwitch));
 
-    const tvCard = card("Connect TradingView", "TradingView needs an internet address for this PC", h("div", { class: "card-body" },
+    // A hosted install has its own permanent address: no tunnel, nothing to start.
+    const hosted = !IS_LOCAL || s.hosted;
+    const hook = hookUrl(tpl.webhook_url);
+    const tvCard = hosted
+      ? card("Connect TradingView", `ProfitBridge is live at ${location.host}`, h("div", { class: "card-body" },
+        h("div", { class: "result-card", style: { marginBottom: "16px" } },
+          h("div", { class: "flex" }, h("span", { class: "dot green" }), h("b", null, "This site is reachable from the internet")),
+          h("div", null, h("div", { class: "label", style: { marginBottom: "6px" } }, "Webhook URL for TradingView"), copyBox(hook, "Webhook URL copied"))),
+        h("ol", { class: "steps" },
+          h("li", null, "In TradingView, create an alert. Under Notifications, turn on Webhook URL and paste the address above."),
+          h("li", null, "Paste one of the messages below into the alert's Message box, replacing everything in it."),
+          h("li", null, "When the alert fires it appears on the ", h("a", { href: "/tickers" }, "Tickers"), " page, with what happened in each account.")),
+        h("div", { class: "banner blue mt-16", style: { marginBottom: 0 } }, icon("info"),
+          h("div", { class: "grow text" }, "This address is permanent. Webhook alerts need a paid TradingView plan with two-factor sign-in."))))
+      : card("Connect TradingView", "TradingView needs an internet address for this PC", h("div", { class: "card-body" },
       tunnelBox,
       h("ol", { class: "steps" },
         h("li", null, "Press Start tunnel. The address is saved for you. (By hand: run this in a terminal and save its https address in ", h("a", { href: "/settings" }, "Settings"), ".)", h("div", { class: "mt-8" }, copyBox(cmd, "Command copied"))),
-        h("li", null, "In TradingView, create an alert. Under Notifications, turn on Webhook URL and paste:", h("div", { class: "mt-8" }, copyBox(tpl.webhook_url, "Webhook URL copied"))),
+        h("li", null, "In TradingView, create an alert. Under Notifications, turn on Webhook URL and paste:", h("div", { class: "mt-8" }, copyBox(hook, "Webhook URL copied"))),
         h("li", null, "Paste one of the messages below into the alert's Message box, replacing everything in it."),
-        h("li", null, "When the alert fires it appears on the ", h("a", { href: "/alerts" }, "Alerts"), " page.")),
+        h("li", null, "When the alert fires it appears on the ", h("a", { href: "/tickers" }, "Tickers"), " page, with what happened in each account.")),
       h("div", { class: "flex wrap mt-16" }, checkBtn, checkOut),
       h("div", { class: "banner blue mt-16", style: { marginBottom: 0 } }, icon("info"),
         h("div", { class: "grow text" }, "A quick tunnel gets a new address every time it starts, so update your TradingView alerts when it changes. Webhook alerts need a paid TradingView plan with two-factor sign-in."))));
 
-    const messages = card("Alert messages", "Copy includes your real secret", h("div", { class: "card-body" },
+    const messages = card("Alert messages", "Copy includes the real signal secret", h("div", { class: "card-body" },
       h("div", { class: "grid two" }, tpl.messages.map((m) => h("div", null,
         h("div", { class: "flex between" }, h("b", null, m.name),
           h("button", { class: "btn sm ghost", onclick: () => copyText(JSON.stringify(m.body, null, 2), "Message copied") }, icon("copy"), "Copy")),
@@ -3285,18 +3304,12 @@
     const fields = card("What an alert can contain", null, h("div", { class: "card-body flush" }, dataTable({
       compact: true,
       rows: [
-        ["secret", "Required", "Your webhook secret. Alerts without it are refused."],
-        ["symbol", "Required", "Ticker, for example AAPL. {{ticker}} works; an exchange prefix is removed."],
+        ["secret", "Required", "The signal secret from the Tickers page. Alerts without it are refused."],
+        ["ticker", "Required", "A ticker from your Tickers list, for example SOXL. {{ticker}} works; an exchange prefix is removed."],
         ["side", "Required", "buy or sell. In strategies use {{strategy.order.action}}."],
-        ["qty", "Required", "Shares or contracts. In strategies use {{strategy.order.contracts}}."],
-        ["order_type", "Optional", "market (default), limit, stop_market or stop_limit."],
-        ["limit_price / stop_price", "Optional", "Needed for limit and stop orders."],
-        ["time_in_force", "Optional", "gfd (default, good for day) or gtc."],
-        ["market_hours", "Optional", "regular_hours (default), extended_hours or all_day_hours. Limit orders only outside regular hours."],
-        ["price", "Optional", "Current price, used only for the max order value check."],
-        ["id", "Optional", "Any unique text. A repeated id is ignored, which blocks duplicate alerts."],
-        ["asset", "Options", "Set to option for an option order."],
-        ["expiration, strike, option_type", "Options", "Contract details: YYYY-MM-DD, strike price, call or put."],
+        ["price", "Optional", "Current price, recorded with the signal. {{close}} works."],
+        ["id", "Optional", "Any unique text. A repeated id, or the same ticker and side within 15 seconds, is ignored."],
+        ["(size)", "Not in the alert", "How much to buy comes from each person's subscription, not from the alert."],
       ],
       columns: [
         { label: "Field", render: (r) => h("span", { class: "mono strong" }, r[0]) },
@@ -3625,11 +3638,11 @@
       const bufferInput = h("input", { class: "input", type: "number", min: "0", max: "50", step: "0.5", value: String(Math.round(d.buffer * 1000) / 10), style: { width: "90px" } });
       const holidayInput = h("input", { class: "input", placeholder: "2027-01-26, 2027-03-29", value: (d.nse_holidays || []).join(", "), style: { minWidth: "260px" } });
       put(clear(hookBox), card("TradingView alerts", "One alert per ticker. ProfitBridge trades it for everyone subscribed to that ticker", h("div", { class: "card-body" },
-        !d.public_url_set ? h("div", { class: "banner amber" }, icon("alert"), h("div", { class: "grow text" }, "Start the tunnel on the Setup guide page (or set your public address) so TradingView can reach ProfitBridge."),
+        !d.public_url_set && IS_LOCAL ? h("div", { class: "banner amber" }, icon("alert"), h("div", { class: "grow text" }, "Start the tunnel on the Setup guide page (or set your public address) so TradingView can reach ProfitBridge."),
           h("a", { class: "btn sm", href: "/setup" }, "Setup guide")) : null,
         h("div", { class: "setting-row" }, h("div", { class: "info" }, h("b", null, "Webhook URL"), h("span", null, "TradingView alert → Notifications → Webhook URL.")),
-          h("div", { class: "control" }, h("div", { class: "copy-box", style: { width: "100%" } }, h("span", null, d.webhook_url),
-            h("button", { class: "btn sm ghost icon", title: "Copy", onclick: () => copyText(d.webhook_url, "Webhook URL copied") }, icon("copy"))))),
+          h("div", { class: "control" }, h("div", { class: "copy-box", style: { width: "100%" } }, h("span", null, hookUrl(d.webhook_url)),
+            h("button", { class: "btn sm ghost icon", title: "Copy", onclick: () => copyText(hookUrl(d.webhook_url), "Webhook URL copied") }, icon("copy"))))),
         h("div", { class: "setting-row" }, h("div", { class: "info" }, h("b", null, "Signal secret"), h("span", null, "Part of every alert message. Keep it private.")),
           h("div", { class: "control", style: { gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" } }, h("div", { class: "copy-box" }, secretText,
             h("button", { class: "btn sm ghost icon", title: "Show", onclick: reveal }, icon("eye")),
@@ -3984,8 +3997,9 @@
         h("div", { class: "control" }, h("button", { class: "btn sm", onclick: doLogout }, icon("logout"), "Sign out")))));
 
     const serverCard = !s.is_admin ? null : card("Server", "For everyone. Only administrators see this", h("div", { class: "card-body" },
-      boolRow("OPEN_DASHBOARD", "Open dashboard on start", "Open this dashboard in your browser when start.bat runs."),
-      inputRow("PORT", "Port", "The bridge listens on 127.0.0.1 at this port. Changing it needs a restart of start.bat (and the tunnel).", { type: "number", min: "1", max: "65535" }, numberValue),
+      // start.bat options: only on a PC. On a hosted install the port is fixed by the web server in front.
+      IS_LOCAL ? boolRow("OPEN_DASHBOARD", "Open dashboard on start", "Open this dashboard in your browser when start.bat runs.") : null,
+      !IS_LOCAL ? null : inputRow("PORT", "Port", "The bridge listens on 127.0.0.1 at this port. Changing it needs a restart of start.bat (and the tunnel).", { type: "number", min: "1", max: "65535" }, numberValue),
       h("div", { class: "mt-12" }, kv([
         ["Settings file", h("span", { class: "mono small" }, s.readonly.env_file)],
         ["Database", h("span", { class: "mono small" }, s.readonly.database)],

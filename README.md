@@ -567,7 +567,7 @@ Sign in at **https://profitbridge.ai**. `DASHBOARD_REMOTE=true` is set on the pr
 | **Settings** | Your account (name, password, sign out), country and broker, dry run, pause, safety limits, trading account, webhook secret. Administrators also see the server options |
 | **Tickers** | Administrators only: the ticker list and every signal and what happened in each account |
 | **Users** | Administrators only: the list of accounts, turn accounts off, allow or stop new accounts |
-| **Setup guide** | Administrators only: a checklist from fresh install to live trading, tunnel and TradingView instructions, a connection check, and ready-to-copy alert messages |
+| **Setup guide** | Administrators only: a checklist from fresh install to live trading, the webhook address and ready-to-copy alert messages (the same signal-secret messages as the Tickers page). On a PC it also has the tunnel controls and a connection check; on a hosted install (a real domain behind a proxy) the tunnel is hidden and refused, and the webhook address shown is always the site's own, `https://profitbridge.ai/webhook` |
 | **Order tester** | Administrators only: send a stock or option order through the same pipeline as an alert |
 | **Robinhood tools** / **Groww tools** | Administrators only: every tool the broker offers, with its arguments |
 
@@ -764,7 +764,7 @@ Personal settings are saved with each account and changed on the Settings page. 
 | `ALLOW_SIGNUP` (S) | true | true | Anyone can create an account. Also a switch on the Users page |
 | `DASHBOARD_REMOTE` (S) | false | **true** | Required for the dashboard to work through Nginx. Set deliberately — see [Commands used to get here](#commands-used-to-get-here-for-reference--repeating-on-a-new-box) |
 | `OPEN_DASHBOARD` (S) | true | irrelevant | Windows-only, no effect on a headless Linux server |
-| `TUNNEL_AUTOSTART` (S) | false | false | Not used — Nginx handles the public address instead of `cloudflared` |
+| `TUNNEL_AUTOSTART` (S) | false | false | Not used — Nginx handles the public address instead of `cloudflared`. Starting the tunnel from the dashboard is refused on the live site, because a quick tunnel saves its temporary address as `PUBLIC_URL` |
 | `OAUTH_REDIRECT_URI` (S) | empty | empty | Where Robinhood sends the browser after approval. Empty = `http://127.0.0.1:8765/callback`, the only address Robinhood accepts for this app (the domain was refused) |
 | `OAUTH_CLIENT_NAME` (S) | ProfitBridge | **ProfitBridge** | The app name Robinhood shows on its approval page |
 | `ROBINHOOD_MCP_URL`, other `OAUTH_*` | | default | Normally left alone |

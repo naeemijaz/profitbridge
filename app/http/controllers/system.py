@@ -19,7 +19,7 @@ from app.brokers import groww as groww_client
 from app.services import tunnel
 from app.http.kernel import (
     _account_number, _accounts_cache, _bridge, _ctx, _json, _public_settings, _switch_country, _token_info,
-    admin_only, api,
+    admin_only, api, is_local_request,
 )
 
 log = logging.getLogger("dashboard")
@@ -78,7 +78,12 @@ async def tunnel_get():
 
 
 @api.post("/tunnel/start", dependencies=[Depends(admin_only)])
-async def tunnel_start():
+async def tunnel_start(request: Request):
+    # The quick tunnel is for a PC without its own address, and it saves its temporary address as
+    # PUBLIC_URL. On a hosted install (reached through a proxy on a real domain) that would replace
+    # the real address with one that changes on every restart, so it is refused there.
+    if not is_local_request(request):
+        raise HTTPException(status_code=400, detail="This site already has its own address. The tunnel is only for a PC without one.")
     status = tunnel.start_tunnel()
     for _ in range(150):  # wait up to ~15 s for the address
         if status.get("url") or not tunnel.running():
@@ -104,7 +109,8 @@ async def pause(request: Request):
 
 
 @api.get("/setup")
-async def setup():
+async def setup(request: Request):
+    hosted = not is_local_request(request)
     stats = db.stats()
     token = _token_info()
     tested = stats["totals"]["orders"] > 0
@@ -116,8 +122,11 @@ async def setup():
     steps = [
         {"id": "robinhood", "title": f"Connect {label}", "done": token["logged_in"] and not _bridge().login_problem,
          "text": broker_text, "link": broker_page, "action": f"Open {label}"},
-        {"id": "public", "title": "Add your public address", "done": bool(config.PUBLIC_URL),
-         "text": "Start the tunnel (or use your server address) so TradingView can reach ProfitBridge.", "link": "/setup", "action": "Start tunnel"},
+        ({"id": "public", "title": "Public address", "done": True,
+          "text": "This site is on the internet already. TradingView reaches it at its /webhook address.", "link": "/setup", "action": "Show address"}
+         if hosted else
+         {"id": "public", "title": "Add your public address", "done": bool(config.PUBLIC_URL),
+          "text": "Start the tunnel (or use your server address) so TradingView can reach ProfitBridge.", "link": "/setup", "action": "Start tunnel"}),
         {"id": "tickers", "title": "Add tickers", "done": bool(accounts.list_tickers()),
          "text": "Add the tickers your TradingView strategy trades, e.g. SOXL. People can then subscribe to them.", "link": "/tickers", "action": "Open tickers"},
         {"id": "tradingview", "title": "Create the TradingView alerts", "done": accounts.list_signals(1, 1)["total"] > 0,
@@ -127,7 +136,7 @@ async def setup():
                  "Every signal then trades in your account too.", "link": "/auto", "action": "Open auto trading"},
     ]
     _ = (stats, tested)
-    return {"steps": steps, "port": config.PORT, "public_url": config.PUBLIC_URL, **brokers.public_info()}
+    return {"steps": steps, "port": config.PORT, "public_url": config.PUBLIC_URL, "hosted": hosted, **brokers.public_info()}
 
 
 @api.post("/check-public", dependencies=[Depends(admin_only)])
@@ -218,20 +227,17 @@ async def new_secret():
 
 @api.get("/templates")
 async def templates():
-    base = config.PUBLIC_URL or "https://YOUR-TUNNEL-ADDRESS"
-    secret = config.WEBHOOK_SECRET
-    strategy = {
-        "secret": secret, "symbol": "{{ticker}}", "side": "{{strategy.order.action}}",
-        "qty": "{{strategy.order.contracts}}", "price": "{{close}}", "id": "{{strategy.order.id}}-{{timenow}}",
-    }
-    indicator_buy = {"secret": secret, "symbol": "{{ticker}}", "side": "buy", "qty": 1, "price": "{{close}}",
-                     "id": "{{ticker}}-buy-{{timenow}}"}
-    indicator_sell = {**indicator_buy, "side": "sell", "id": "{{ticker}}-sell-{{timenow}}"}
-    limit = {"secret": secret, "symbol": "{{ticker}}", "side": "buy", "qty": 1, "order_type": "limit",
-             "limit_price": "{{close}}", "id": "{{ticker}}-limit-{{timenow}}"}
-    option = {"secret": secret, "asset": "option", "symbol": "SPY", "side": "buy", "qty": 1, "order_type": "limit",
-              "limit_price": 1.25, "expiration": "2026-12-18", "strike": 600, "option_type": "call",
-              "id": "spy-call-{{timenow}}"}
+    """The webhook address and the alert messages TradingView needs.
+
+    The webhook only accepts the administrator's signal secret with a ticker and buy or sell
+    (app/services/signals.py), so these are the same messages the Tickers page shows. Members do
+    not create TradingView alerts and get no messages (and never the signal secret).
+    """
+    base = config.PUBLIC_URL or "https://YOUR-PUBLIC-ADDRESS"
+    messages: list[dict[str, Any]] = []
+    if accounts.require().is_admin:
+        from app.http.controllers.tickers import _signal_templates
+        messages = _signal_templates()["messages"]
     try:
         orders_json = json.loads(config.ORDERS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -239,12 +245,6 @@ async def templates():
     return {
         "webhook_url": f"{base}/webhook",
         "public_url_set": bool(config.PUBLIC_URL),
-        "messages": [
-            {"name": "Strategy (buy & sell from the strategy)", "body": strategy},
-            {"name": "Indicator - buy", "body": indicator_buy},
-            {"name": "Indicator - sell", "body": indicator_sell},
-            {"name": "Limit order at the close price", "body": limit},
-            {"name": "Option order (single contract)", "body": option},
-        ],
+        "messages": messages,
         "orders_json": orders_json,
     }
