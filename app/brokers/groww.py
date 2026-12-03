@@ -15,7 +15,7 @@ This module does two things.
    renewed on its own for the two flows that can renew it.
 
 2. A session that *looks like* Robinhood's MCP session (`GrowwSession`).
-   The rest of TradeBridge was written against Robinhood tool names
+   The rest of ProfitBridge was written against Robinhood tool names
    (`place_equity_order`, `get_equity_positions`, `get_equity_quotes` ...).
    Instead of writing a second order engine, a second dashboard and a second
    order tracker, this session answers those same tool names and translates them
@@ -641,16 +641,16 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 UNSUPPORTED = {
-    "get_option_positions": "Option (FNO) positions are not supported on Groww in TradeBridge yet.",
-    "get_option_orders": "Option (FNO) orders are not supported on Groww in TradeBridge yet.",
-    "place_option_order": "Option (FNO) orders are not supported on Groww in TradeBridge yet.",
-    "cancel_option_order": "Option (FNO) orders are not supported on Groww in TradeBridge yet.",
-    "review_option_order": "Option (FNO) orders are not supported on Groww in TradeBridge yet.",
+    "get_option_positions": "Option (FNO) positions are not supported on Groww in ProfitBridge yet.",
+    "get_option_orders": "Option (FNO) orders are not supported on Groww in ProfitBridge yet.",
+    "place_option_order": "Option (FNO) orders are not supported on Groww in ProfitBridge yet.",
+    "cancel_option_order": "Option (FNO) orders are not supported on Groww in ProfitBridge yet.",
+    "review_option_order": "Option (FNO) orders are not supported on Groww in ProfitBridge yet.",
     "get_trade_approvals": "Groww has no trade approvals.",
     "get_trade_approval_setting": "Groww has no trade approvals.",
-    "get_realized_pnl": "Groww does not publish a realized profit list. TradeBridge works it out from your own filled orders.",
-    "get_pnl_trade_history": "Groww does not publish a closed-trade list. TradeBridge works it out from your own filled orders.",
-    "get_option_instruments": "Option (FNO) contracts are not supported on Groww in TradeBridge yet.",
+    "get_realized_pnl": "Groww does not publish a realized profit list. ProfitBridge works it out from your own filled orders.",
+    "get_pnl_trade_history": "Groww does not publish a closed-trade list. ProfitBridge works it out from your own filled orders.",
+    "get_option_instruments": "Option (FNO) contracts are not supported on Groww in ProfitBridge yet.",
 }
 
 

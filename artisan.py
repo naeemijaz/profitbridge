@@ -345,7 +345,7 @@ async def cmd_users(args) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="TradeBridge helper")
+    parser = argparse.ArgumentParser(description="ProfitBridge helper")
     parser.add_argument("--user", help="email of the account to work with (default: the administrator)")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("users", help="list the accounts").set_defaults(func=cmd_users)

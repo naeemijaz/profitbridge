@@ -141,7 +141,7 @@ class _CallbackCatcher:
             if "code" in query or "error" in query:
                 ok = "code" in query
                 body = (
-                    "<h2>Robinhood is connected.</h2><p>You can close this tab and go back to TradeBridge.</p>"
+                    "<h2>Robinhood is connected.</h2><p>You can close this tab and go back to ProfitBridge.</p>"
                     if ok
                     else f"<h2>Login failed</h2><p>{query.get('error')}: {query.get('error_description', '')}</p>"
                 )

@@ -76,7 +76,7 @@ def _check_access(request: Request) -> None:
     if not local and not config.DASHBOARD_REMOTE:
         raise HTTPException(status_code=404, detail="Not Found")
     if request.method not in ("GET", "HEAD"):
-        if request.headers.get("x-tradebridge") != "1":
+        if request.headers.get("x-profitbridge") != "1":
             raise HTTPException(status_code=403, detail="Missing dashboard header")
         origin = request.headers.get("origin")
         if origin and origin.split("://", 1)[-1].lower() != (request.headers.get("host") or "").lower():

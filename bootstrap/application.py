@@ -36,7 +36,7 @@ async def lifespan(_: FastAPI):
         if not user.disabled and accounts.any_broker_connected(user.id):
             get_bridge(user)        # accounts with a broker login start working at once
     recorder = asyncio.create_task(portfolio_controller.portfolio_recorder())
-    log.info("TradeBridge started: %s account%s, %s with a broker connected", len(users), "" if len(users) == 1 else "s", len(bridges))
+    log.info("ProfitBridge started: %s account%s, %s with a broker connected", len(users), "" if len(users) == 1 else "s", len(bridges))
     log.info("Dashboard: http://127.0.0.1:%s/", config.PORT)
     if not users:
         log.warning("No account yet. Open the dashboard and create the first account (it becomes the administrator).")

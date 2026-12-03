@@ -1,4 +1,4 @@
-/* TradeBridge dashboard - plain JavaScript, no build step. */
+/* ProfitBridge dashboard - plain JavaScript, no build step. */
 "use strict";
 
 (() => {
@@ -157,7 +157,7 @@
   }
 
   async function api(path, options = {}) {
-    const init = { method: options.method || "GET", headers: { "X-TradeBridge": "1" }, credentials: "same-origin" };
+    const init = { method: options.method || "GET", headers: { "X-ProfitBridge": "1" }, credentials: "same-origin" };
     if (options.body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(options.body);
@@ -552,7 +552,7 @@
     const sidebar = h("aside", { class: "sidebar" },
       h("div", { class: "brand" },
         h("div", { class: "brand-logo" }, svg("svg", { viewBox: "0 0 24 24", width: "19", height: "19", fill: "none", stroke: "#fff", "stroke-width": "2.6", "stroke-linecap": "round", "stroke-linejoin": "round" }, svg("path", { d: "M4 16l5-5 4 4 7-8" }))),
-        h("div", null, h("div", { class: "brand-name" }, "TradeBridge"), h("div", { class: "brand-sub" }, `TradingView to ${brokerName()}`))),
+        h("div", null, h("div", { class: "brand-name" }, "ProfitBridge"), h("div", { class: "brand-sub" }, `TradingView to ${brokerName()}`))),
       nav, foot);
 
     const title = h("h1");
@@ -671,7 +671,7 @@
     state.route = page;
     const def = pages().find((p) => p.id === page);
     shell.title.textContent = def.label;
-    document.title = `${def.label} · TradeBridge`;
+    document.title = `${def.label} · ProfitBridge`;
     clear(shell.topRight);
     clear(shell.content).appendChild(loadingBox());
     // Remember the state of things before the page reads its data, so a change
@@ -692,7 +692,7 @@
   function brandMark() {
     return h("div", { class: "brand", style: { padding: "0" } },
       h("div", { class: "brand-logo" }, svg("svg", { viewBox: "0 0 24 24", width: "19", height: "19", fill: "none", stroke: "#fff", "stroke-width": "2.6", "stroke-linecap": "round", "stroke-linejoin": "round" }, svg("path", { d: "M4 16l5-5 4 4 7-8" }))),
-      h("div", null, h("div", { class: "brand-name" }, "TradeBridge"),
+      h("div", null, h("div", { class: "brand-name" }, "ProfitBridge"),
         h("div", { class: "brand-sub" }, state.session && state.session.country_chosen === false
           ? "TradingView to your broker" : `TradingView to ${brokerName()}`)));
   }
@@ -711,7 +711,7 @@
     if (s.first_account) mode = "signup";
     const wanted = mode === "signup" ? "/signup" : "/login";
     if (location.pathname !== wanted) history.replaceState(null, "", wanted);
-    document.title = `${mode === "signup" ? "Create account" : "Sign in"} · TradeBridge`;
+    document.title = `${mode === "signup" ? "Create account" : "Sign in"} · ProfitBridge`;
     const signup = mode === "signup";
 
     const name = h("input", { class: "input", id: "au-name", placeholder: "Your name", autocomplete: "name", maxlength: "80" });
@@ -747,7 +747,7 @@
       brandMark(),
       h("div", null, h("h2", { class: "auth-title" }, signup ? (s.first_account ? "Create the first account" : "Create your account") : "Sign in"),
         h("p", { class: "auth-sub" }, signup
-          ? (s.first_account ? "This account becomes the administrator of this TradeBridge." : "Then connect your Robinhood and see your portfolio.")
+          ? (s.first_account ? "This account becomes the administrator of this ProfitBridge." : "Then connect your Robinhood and see your portfolio.")
           : "Welcome back. Your portfolio is waiting.")),
       signup ? h("div", { class: "field" }, h("label", { for: "au-name" }, "Name"), name) : null,
       h("div", { class: "field" }, h("label", { for: "au-email" }, "Email"), email),
@@ -775,7 +775,7 @@
       btn.disabled = false;
     } },
       h("div", { class: "paste-help" }, h("b", null, "Did the browser end on a page that will not load?"),
-        " That happens when TradeBridge runs on another computer. Copy the whole address from that tab's address bar and paste it here."),
+        " That happens when ProfitBridge runs on another computer. Copy the whole address from that tab's address bar and paste it here."),
       h("div", { class: "paste-row" }, input, btn));
   }
 
@@ -822,7 +822,7 @@
         put(clear(fields),
           h("label", { class: "label mt-12" }, "API key"), key,
           h("label", { class: "label mt-12" }, "TOTP secret"), totp,
-          hint("The base32 text Groww showed when you made the key. TradeBridge works out the 6-digit code itself, so nothing expires."));
+          hint("The base32 text Groww showed when you made the key. ProfitBridge works out the 6-digit code itself, so nothing expires."));
       } else {
         put(clear(fields),
           h("label", { class: "label mt-12" }, "API key"), key,
@@ -876,7 +876,7 @@
 
   function renderConnect() {
     leaveShell();
-    document.title = "Connect your broker · TradeBridge";
+    document.title = "Connect your broker · ProfitBridge";
     const user = state.session.user;
     const body = h("div", { class: "connect-body" });
     const heading = h("div");
@@ -892,7 +892,7 @@
 
     // ---- step 1: which country do you trade in
     function showCountry() {
-      setHeading("Where do you trade?", `${user.name ? `Hi ${user.name.split(" ")[0]}. ` : ""}Your country decides which broker TradeBridge uses and which currency it shows.`);
+      setHeading("Where do you trade?", `${user.name ? `Hi ${user.name.split(" ")[0]}. ` : ""}Your country decides which broker ProfitBridge uses and which currency it shows.`);
       const list = (state.session.countries || []);
       const choose = async (c) => {
         put(clear(body), loadingBox(`Setting up ${c.broker_label}…`));
@@ -922,10 +922,10 @@
 
     // ---- step 2 (India): Groww API key
     function showGroww() {
-      setHeading("Connect your Groww account", "Add an access token or an API key from your Groww Trading APIs page, so TradeBridge can read your holdings and place orders.");
+      setHeading("Connect your Groww account", "Add an access token or an API key from your Groww Trading APIs page, so ProfitBridge can read your holdings and place orders.");
       put(clear(body),
         h("ul", { class: "connect-points" },
-          h("li", null, icon("shield"), h("span", null, h("b", null, "It stays on this computer."), " TradeBridge never sees your Groww password.")),
+          h("li", null, icon("shield"), h("span", null, h("b", null, "It stays on this computer."), " ProfitBridge never sees your Groww password.")),
           h("li", null, icon("activity"), h("span", null, h("b", null, "Your holdings appear here."), " Value, profit and closed trades, updated live.")),
           h("li", null, icon("bolt"), h("span", null, h("b", null, "Orders start in dry run."), " Nothing is traded by alerts until you turn that off yourself."))),
         growwForm(() => { state.session.broker_connected = true; state.session.groww_connected = true; showDone(); }),
@@ -934,12 +934,12 @@
     }
 
     function showStart(error) {
-      setHeading("Connect your Robinhood", `${user.name ? `Hi ${user.name.split(" ")[0]}. ` : ""}One more step: link your Robinhood account so TradeBridge can show your portfolio and place the orders you ask for.`);
+      setHeading("Connect your Robinhood", `${user.name ? `Hi ${user.name.split(" ")[0]}. ` : ""}One more step: link your Robinhood account so ProfitBridge can show your portfolio and place the orders you ask for.`);
       const btn = h("button", { class: "btn primary block", onclick: start }, icon("plug"), "Connect Robinhood");
       put(clear(body),
         error ? h("div", { class: "banner red" }, icon("x"), h("div", { class: "grow text" }, h("b", null, "That did not work. "), error)) : null,
         h("ul", { class: "connect-points" },
-          h("li", null, icon("shield"), h("span", null, h("b", null, "You sign in on Robinhood's own page."), " TradeBridge never sees your Robinhood password.")),
+          h("li", null, icon("shield"), h("span", null, h("b", null, "You sign in on Robinhood's own page."), " ProfitBridge never sees your Robinhood password.")),
           h("li", null, icon("activity"), h("span", null, h("b", null, "Your portfolio appears here."), " Value, profit, holdings and closed trades, updated live.")),
           h("li", null, icon("bolt"), h("span", null, h("b", null, "Orders start in dry run."), " Nothing is traded by alerts until you turn that off yourself."))),
         btn,
@@ -1114,7 +1114,7 @@
     const bridgeTone = o.paused ? "tone-amber" : auto.following ? "tone-green" : "tone-gray";
     const bridgeNode = h("a", { class: "node", href: "/auto" },
       h("span", { class: `node-icon ${bridgeTone}` }, icon(o.paused ? "pause" : "bolt")),
-      h("span", { class: "node-text" }, h("b", null, "TradeBridge"),
+      h("span", { class: "node-text" }, h("b", null, "ProfitBridge"),
         h("span", null, o.paused ? "Paused, signals skipped" : auto.following ? `${num(auto.following)} subscription${auto.following === 1 ? "" : "s"}` : "No subscriptions yet")));
     const rhNode = h("a", { class: "node", href: "/robinhood" },
       h("span", { class: `node-icon ${connected ? "tone-green" : "tone-red"}` }, icon(connected ? "ok" : "plug")),
@@ -1252,7 +1252,7 @@
     if (pts.length < 2) {
       return h("div", { class: "pf-empty" }, icon("activity"),
         h("b", null, "The chart starts now"),
-        h("div", null, "TradeBridge records your account value from this moment on. The line appears within a couple of minutes and keeps growing, also while this page is closed."));
+        h("div", null, "ProfitBridge records your account value from this moment on. The line appears within a couple of minutes and keeps growing, also while this page is closed."));
     }
     const W = 800, H = 240, PADT = 12, PADB = 10;
     const t0 = pts[0].t, t1 = pts[pts.length - 1].t, span = Math.max(1, t1 - t0);
@@ -1603,7 +1603,7 @@
         : emptyState(live ? "No open positions" : "Nothing to show", live ? "Positions appear here as soon as an order fills." : null, "inbox"));
 
       // closed trades
-      tradesSub.textContent = s.closed ? (d.trades_source === "robinhood" ? "From Robinhood's realized profit and loss" : "From orders placed through TradeBridge") : "";
+      tradesSub.textContent = s.closed ? (d.trades_source === "robinhood" ? "From Robinhood's realized profit and loss" : "From orders placed through ProfitBridge") : "";
       put(clear(tradesEl), d.recent_trades.length ? h("div", { class: "feed" }, d.recent_trades.map((t) => h("div", { class: "feed-item static" },
         h("span", { class: `feed-icon ${t.pnl > 0 ? "tone-green" : t.pnl < 0 ? "tone-red" : "tone-gray"}` }, icon(t.pnl >= 0 ? "check" : "close")),
         h("div", { class: "feed-main" }, h("b", null, `${t.symbol}${t.quantity ? ` × ${num(t.quantity)}` : ""}`),
@@ -2254,7 +2254,7 @@
         h("li", null, h("b", null, "Stocks on NSE and BSE"), " — market, limit, stop-loss and stop-loss-market orders in the CASH segment."),
         h("li", null, h("b", null, "Whole shares only"), " — India has no fractional shares, so every quantity is rounded down."),
         h("li", null, h("b", null, "Market hours 9:15 – 15:30 IST"), " — there are no extended hours, so signals outside those hours are skipped and recorded."),
-        h("li", null, h("b", null, "Closed trades and profit"), " — worked out by TradeBridge from your own filled orders, because Groww has no realized-profit list."),
+        h("li", null, h("b", null, "Closed trades and profit"), " — worked out by ProfitBridge from your own filled orders, because Groww has no realized-profit list."),
         h("li", null, h("b", null, "Options (FNO)"), " — not supported yet."))));
 
     put(clear(body), statusCard, h("div", { class: "section-gap" }, notes));
@@ -3331,7 +3331,7 @@
           err.textContent = `Only ${money(d.available)} is available to trade in your ${brokerName()} account. Please add balance or reduce the subscription size.`; input.focus(); return;
         }
         const ok = await confirmModal({ title: `Subscribe to ${t.symbol} with ${money(amount)}?`,
-          text: h("div", null, h("p", null, `On every buy signal TradeBridge buys ${t.symbol} for about ${money(nextBuy(amount))} (${Math.round((1 - d.buffer) * 100)}% of your subscription) in your ${brokerName()} account, and sells those shares on the sell signal.`),
+          text: h("div", null, h("p", null, `On every buy signal ProfitBridge buys ${t.symbol} for about ${money(nextBuy(amount))} (${Math.round((1 - d.buffer) * 100)}% of your subscription) in your ${brokerName()} account, and sells those shares on the sell signal.`),
             h("p", { class: "mt-8" }, "These are real orders with your money. Profit is reinvested, a loss makes the next buy smaller."), h("p", { class: "mt-8 muted" }, "You can pause or unsubscribe at any time.")),
           confirmLabel: `Subscribe to ${t.symbol}` });
         if (!ok) return;
@@ -3415,7 +3415,7 @@
       };
       const stop = async () => {
         const ok = await confirmModal({ title: `Unsubscribe from ${t.symbol}?`, danger: holding,
-          text: holding ? `You hold ${num(s.qty)} ${t.symbol} through this subscription. The shares stay in your ${brokerName()} account and TradeBridge will not sell them. Sell them yourself on the Trade page if you want.`
+          text: holding ? `You hold ${num(s.qty)} ${t.symbol} through this subscription. The shares stay in your ${brokerName()} account and ProfitBridge will not sell them. Sell them yourself on the Trade page if you want.`
             : "No more orders for this ticker. You can subscribe again later.", confirmLabel: "Unsubscribe" });
         if (ok) act(t.symbol, { action: "unsubscribe", keep_shares: true }, `Unsubscribed from ${t.symbol}`);
       };
@@ -3474,7 +3474,7 @@
     put(clear(root), h("div", { class: "page-head" }, h("div", null, intro)), box);
     await load();
     intro.textContent = `Subscribe to a ticker with the amount you want to invest (at least ${moneyRound(d ? d.min : state.minInvest)}). `
-      + `On a buy signal TradeBridge buys it in your ${brokerName()} account, on a sell signal it sells. `
+      + `On a buy signal ProfitBridge buys it in your ${brokerName()} account, on a sell signal it sells. `
       + "Profit is reinvested, and a little is kept back on every buy.";
     state.onChange = () => load();
     addTimer(() => { if (!document.hidden) load(); }, 30000);
@@ -3511,8 +3511,8 @@
         h("pre", { class: "json" }, JSON.stringify({ ...m.body, secret: "••••• (copied in full)" }, null, 2)))));
       const bufferInput = h("input", { class: "input", type: "number", min: "0", max: "50", step: "0.5", value: String(Math.round(d.buffer * 1000) / 10), style: { width: "90px" } });
       const holidayInput = h("input", { class: "input", placeholder: "2027-01-26, 2027-03-29", value: (d.nse_holidays || []).join(", "), style: { minWidth: "260px" } });
-      put(clear(hookBox), card("TradingView alerts", "One alert per ticker. TradeBridge trades it for everyone subscribed to that ticker", h("div", { class: "card-body" },
-        !d.public_url_set ? h("div", { class: "banner amber" }, icon("alert"), h("div", { class: "grow text" }, "Start the tunnel on the Setup guide page (or set your public address) so TradingView can reach TradeBridge."),
+      put(clear(hookBox), card("TradingView alerts", "One alert per ticker. ProfitBridge trades it for everyone subscribed to that ticker", h("div", { class: "card-body" },
+        !d.public_url_set ? h("div", { class: "banner amber" }, icon("alert"), h("div", { class: "grow text" }, "Start the tunnel on the Setup guide page (or set your public address) so TradingView can reach ProfitBridge."),
           h("a", { class: "btn sm", href: "/setup" }, "Setup guide")) : null,
         h("div", { class: "setting-row" }, h("div", { class: "info" }, h("b", null, "Webhook URL"), h("span", null, "TradingView alert → Notifications → Webhook URL.")),
           h("div", { class: "control" }, h("div", { class: "copy-box", style: { width: "100%" } }, h("span", null, d.webhook_url),

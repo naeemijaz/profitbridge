@@ -1,7 +1,7 @@
 """
 Which broker trades for which person.
 
-TradeBridge supports two countries. The person picks one when they connect:
+ProfitBridge supports two countries. The person picks one when they connect:
 
     United States  ->  Robinhood  (Agentic Trading, MCP)   money in USD
     India          ->  Groww      (Trade API, REST)        money in INR

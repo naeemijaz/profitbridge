@@ -1,5 +1,5 @@
 """
-How TradeBridge logs.
+How ProfitBridge logs.
 
 Three places at once:
   storage/logs/bridge.log   rotating text file, 5 MB each
@@ -16,7 +16,7 @@ import config
 from app.models import database as db
 
 
-# Every logger TradeBridge writes to. A line from any of these reaches the Logs page;
+# Every logger ProfitBridge writes to. A line from any of these reaches the Logs page;
 # anything else (a library) only gets there when it is a warning or an error.
 OUR_LOGGERS = ("bridge", "dashboard", "groww", "rh_client")
 
@@ -35,7 +35,7 @@ def setup_logging() -> None:
     console.setFormatter(fmt)
     console._bridge = True  # type: ignore[attr-defined]
     db_handler = db.DBLogHandler(logging.DEBUG if config.LOG_LEVEL == "DEBUG" else logging.INFO)
-    # TradeBridge's own modules from INFO up (DEBUG when LOG_LEVEL=DEBUG),
+    # ProfitBridge's own modules from INFO up (DEBUG when LOG_LEVEL=DEBUG),
     # anything else only from WARNING up, so other libraries cannot flood the page.
     floor = logging.DEBUG if config.LOG_LEVEL == "DEBUG" else logging.INFO
     db_handler.addFilter(lambda r: r.levelno >= logging.WARNING

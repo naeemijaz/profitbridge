@@ -1,5 +1,5 @@
 """
-Start TradeBridge.
+Start ProfitBridge.
 
     python serve.py          (or start.bat on Windows)
 

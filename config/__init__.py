@@ -1,5 +1,5 @@
 """
-Settings for TradeBridge.
+Settings for ProfitBridge.
 
 Two kinds of settings:
 

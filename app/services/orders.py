@@ -183,7 +183,7 @@ def parse_signal(payload: dict[str, Any], *, available_assets: set[str], enforce
         from app import brokers
 
         if not brokers.info()["options"]:
-            raise SignalError(f"{brokers.broker_label()} option orders are not supported in TradeBridge yet")
+            raise SignalError(f"{brokers.broker_label()} option orders are not supported in ProfitBridge yet")
         _check_option_fields(extra, side, qty)
     else:
         _check_session(extra, order_type, qty)

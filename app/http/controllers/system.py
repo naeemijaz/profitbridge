@@ -110,14 +110,14 @@ async def setup():
     tested = stats["totals"]["orders"] > 0
     label = brokers.broker_label()
     broker_page = "/groww" if brokers.broker() == brokers.GROWW else "/robinhood"
-    broker_text = ("Add your Groww API key once so TradeBridge can reach your Groww account."
+    broker_text = ("Add your Groww API key once so ProfitBridge can reach your Groww account."
                    if brokers.broker() == brokers.GROWW
-                   else "Log in once so TradeBridge can reach your Agentic account.")
+                   else "Log in once so ProfitBridge can reach your Agentic account.")
     steps = [
         {"id": "robinhood", "title": f"Connect {label}", "done": token["logged_in"] and not _bridge().login_problem,
          "text": broker_text, "link": broker_page, "action": f"Open {label}"},
         {"id": "public", "title": "Add your public address", "done": bool(config.PUBLIC_URL),
-         "text": "Start the tunnel (or use your server address) so TradingView can reach TradeBridge.", "link": "/setup", "action": "Start tunnel"},
+         "text": "Start the tunnel (or use your server address) so TradingView can reach ProfitBridge.", "link": "/setup", "action": "Start tunnel"},
         {"id": "tickers", "title": "Add tickers", "done": bool(accounts.list_tickers()),
          "text": "Add the tickers your TradingView strategy trades, e.g. SOXL. People can then subscribe to them.", "link": "/tickers", "action": "Open tickers"},
         {"id": "tradingview", "title": "Create the TradingView alerts", "done": accounts.list_signals(1, 1)["total"] > 0,

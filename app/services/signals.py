@@ -258,7 +258,7 @@ async def trade_for_subscription(ctx: dict[str, Any], bridge, sub: dict[str, Any
         qty = sub["qty"]
         if held is not None and held < qty:
             if held < 1:
-                return {"status": "failed", "detail": f"The {symbol} shares are no longer in the account (sold outside TradeBridge?)"}
+                return {"status": "failed", "detail": f"The {symbol} shares are no longer in the account (sold outside ProfitBridge?)"}
             qty = math.floor(held)
         if session != "regular_hours" or whole_only:
             qty = math.floor(qty)

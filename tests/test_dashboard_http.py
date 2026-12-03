@@ -18,7 +18,7 @@ shutil.rmtree("storage/logs", ignore_errors=True)
 import httpx2  # noqa: E402
 
 BASE = "http://127.0.0.1:9222"
-H = {"Host": "127.0.0.1:9222", "Origin": "http://127.0.0.1:9222", "x-tradebridge": "1"}
+H = {"Host": "127.0.0.1:9222", "Origin": "http://127.0.0.1:9222", "x-profitbridge": "1"}
 ok, bad = [], []
 
 

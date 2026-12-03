@@ -1,11 +1,11 @@
 # Where everything lives
 
-TradeBridge is laid out the way a Laravel project is: a thin entry point, a `bootstrap`
+ProfitBridge is laid out the way a Laravel project is: a thin entry point, a `bootstrap`
 that assembles the application, `config` for settings, `app` for the application itself,
 `public` for what the browser downloads, and `storage` for everything written at runtime.
 
 ```
-tradeBridge/
+profitbridge/
 ├── serve.py                 start the bridge          (start.bat)
 ├── artisan.py               the command line          (manage.bat)
 ├── run_tests.bat            run every test

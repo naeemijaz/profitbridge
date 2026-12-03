@@ -17,7 +17,7 @@ async def index(request: Request):
     try:
         _check_access(request)
     except HTTPException:
-        return PlainTextResponse("TradingView -> Robinhood bridge is running. POST alerts to /webhook\n")
+        return PlainTextResponse("ProfitBridge is running. POST alerts to /webhook\n")
     return _static("index.html", "text/html; charset=utf-8")
 
 

@@ -1,5 +1,5 @@
 """
-User accounts for TradeBridge.
+User accounts for ProfitBridge.
 
 Every person has an own account (email + password). Everything else hangs on it:
 
@@ -64,7 +64,7 @@ class NoUser(RuntimeError):
     """Code that needs a user ran without one. This is a bug, never a user error."""
 
 
-current: contextvars.ContextVar[User | None] = contextvars.ContextVar("tradebridge_user", default=None)
+current: contextvars.ContextVar[User | None] = contextvars.ContextVar("profitbridge_user", default=None)
 
 
 def require() -> User:

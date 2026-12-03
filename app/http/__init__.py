@@ -1,1 +1,1 @@
-"""TradeBridge."""
+"""ProfitBridge."""

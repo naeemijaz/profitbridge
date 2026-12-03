@@ -34,7 +34,7 @@ async def alerts_csv(status: str = "", q: str = "", date_from: str = "", date_to
     for r in rows:
         r = dict(r, time=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])), payload=json.dumps(r.get("payload")))
         writer.writerow([r.get(c, "") for c in columns])
-    name = f"tradebridge-alerts-{time.strftime('%Y%m%d-%H%M%S')}.csv"
+    name = f"profitbridge-alerts-{time.strftime('%Y%m%d-%H%M%S')}.csv"
     return Response(out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -69,7 +69,7 @@ async def orders_csv(status: str = "", asset: str = "", live: str = "", q: str =
     for r in rows:
         r = dict(r, time=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])))
         writer.writerow([r.get(c, "") for c in columns])
-    name = f"tradebridge-orders-{time.strftime('%Y%m%d-%H%M%S')}.csv"
+    name = f"profitbridge-orders-{time.strftime('%Y%m%d-%H%M%S')}.csv"
     return Response(out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -92,6 +92,6 @@ async def logs_txt(level: str = "", q: str = ""):
     rows = db.all_logs_for_export(level=level, q=q)
     lines = [f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(r['ts']))} {r['level']:<8} {r['logger']}: {r['message']}"
              for r in reversed(rows)]
-    name = f"tradebridge-logs-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+    name = f"profitbridge-logs-{time.strftime('%Y%m%d-%H%M%S')}.txt"
     return Response("\n".join(lines) + "\n", media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
