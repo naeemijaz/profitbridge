@@ -2102,7 +2102,7 @@
 
     async function startLogin(fresh) {
       if (fresh) {
-        const ok = await confirmModal({ title: "Log in again?", text: "Your current Robinhood login is removed first. Orders cannot be placed until you finish the new login.", confirmLabel: "Log in again" });
+        const ok = await confirmModal({ title: "Log in again?", text: "You sign in to Robinhood again. Your current login keeps working until the new one is finished.", confirmLabel: "Log in again" });
         if (!ok) return;
       }
       try {

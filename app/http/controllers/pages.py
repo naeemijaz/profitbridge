@@ -25,6 +25,19 @@ PAGE_IDS = ("trade", "dashboard", "alerts", "orders", "logs", "robinhood", "grow
             "setup", "settings", "login", "signup", "connect", "users", "auto", "tickers")
 
 
+@router.get("/callback", include_in_schema=False)
+async def robinhood_return(request: Request):
+    """Robinhood's return address with this site in place of 127.0.0.1:8765.
+
+    Robinhood sends the browser to http://127.0.0.1:8765/callback?code=...&state=... . The same
+    path and query on this site (https://<domain>/callback?code=...&state=...) finishes the
+    sign-in exactly like /oauth/robinhood/callback: the one-time state says whose sign-in it is.
+    Defined before "/{page}", which would otherwise answer 404 for it.
+    """
+    from app.http.controllers import robinhood as rh_controller
+    return await rh_controller.robinhood_oauth_callback(request)
+
+
 @router.get("/{page}", include_in_schema=False)
 async def page(page: str, request: Request):
     """Clean page addresses such as /orders all load the same app."""
