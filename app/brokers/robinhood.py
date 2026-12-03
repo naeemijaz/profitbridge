@@ -194,9 +194,34 @@ async def login(
             127.0.0.1. A hosted install passes https://<its domain>/oauth/robinhood/callback,
             and the web route resolves `pasted` with the address Robinhood sent.
     """
-    store = AuthStore()
+    # Work on a copy of the login file. The current login keeps working (orders, refreshes) while
+    # the person signs in, and is only replaced once the new sign-in has really succeeded. An
+    # abandoned, timed-out or failed sign-in leaves the old login exactly as it was.
+    real = AuthStore()
+    store = AuthStore(path=real.path.with_name(real.path.stem + ".signin.json"))
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.write(real.read())
+    try:
+        return await _login_into(store, real, manual=manual, open_browser=open_browser, url_callback=url_callback,
+                                 fresh=fresh, pasted=pasted, redirect_uri=redirect_uri)
+    finally:
+        store.clear()
+
+
+async def _login_into(
+    store: "AuthStore",
+    real: "AuthStore",
+    *,
+    manual: bool,
+    open_browser: bool,
+    url_callback: Callable[[str], None] | None,
+    fresh: bool,
+    pasted: "asyncio.Future[str] | None",
+    redirect_uri: str | None,
+) -> list[dict[str, Any]]:
+    """The sign-in itself, on the copy `store`. Copied over `real` only at the very end."""
     if fresh:
-        # A fresh login replaces the old tokens but keeps the client registration.
+        # A fresh login asks for new tokens but keeps the client registration.
         data = store.read()
         data.pop("tokens", None)
         data.pop("obtained_at", None)
@@ -322,6 +347,7 @@ async def login(
     if metadata and metadata.token_endpoint:
         store.update(token_endpoint=str(metadata.token_endpoint))
     store.update(server_url=config.ROBINHOOD_MCP_URL, logged_in_at=time.time())
+    real.write(store.read())          # the new login replaces the old one only now
     save_tools(tools)
     return tools
 

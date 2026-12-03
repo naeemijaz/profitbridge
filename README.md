@@ -593,6 +593,8 @@ Everything but Connection is read-only. Orders are placed on NSE or BSE in the C
 
 Connect, log in again, refresh the token, disconnect. Live read-only account data: accounts, portfolio, positions, Robinhood's own order history, pending approvals.
 
+**Log in again is safe.** The new sign-in runs on a copy of the login file (`robinhood_auth.signin.json`, deleted afterwards). The current login keeps placing orders until the new one has really succeeded; an abandoned, timed-out (10 minutes) or failed sign-in leaves it exactly as it was.
+
 ### Portfolio numbers on the dashboard
 
 The portfolio block reads the trading account from the broker every 10 seconds while the dashboard is open and updates in place.
