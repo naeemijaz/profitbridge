@@ -182,6 +182,7 @@ async def login(
     url_callback: Callable[[str], None] | None = None,
     fresh: bool = True,
     pasted: "asyncio.Future[str] | None" = None,
+    redirect_uri: str | None = None,
 ) -> list[dict[str, Any]]:
     """Run the browser login once. Saves tokens and returns the tool list.
 
@@ -189,6 +190,9 @@ async def login(
     fresh: forget the old tokens first (otherwise a still-valid login is reused).
     pasted: a future the dashboard resolves with the redirected address when the person
             pastes it (used when the browser is not on the same computer as the bridge).
+    redirect_uri: where Robinhood sends the browser back. Default: the local catcher on
+            127.0.0.1. A hosted install passes https://<its domain>/oauth/robinhood/callback,
+            and the web route resolves `pasted` with the address Robinhood sent.
     """
     store = AuthStore()
     if fresh:
@@ -198,7 +202,25 @@ async def login(
         data.pop("obtained_at", None)
         store.write(data)
 
-    catcher = None if manual else _CallbackCatcher(config.OAUTH_CALLBACK_PORT)
+    redirect_uri = redirect_uri or config.OAUTH_LOOPBACK_REDIRECT_URI
+    public = redirect_uri != config.OAUTH_LOOPBACK_REDIRECT_URI
+    # Register both addresses on a hosted install, so the command-line login keeps working too.
+    redirect_uris = [redirect_uri] + ([config.OAUTH_LOOPBACK_REDIRECT_URI] if public else [])
+
+    # Robinhood only sends the browser to an address registered for this client. If the
+    # address changed (for example the bridge moved from a PC to profitbridge.ai), register again.
+    data = store.read()
+    registered = [str(u) for u in ((data.get("client_info") or {}).get("redirect_uris") or [])]
+    if data.get("client_info") and redirect_uri not in registered:
+        log.info("Robinhood return address is now %s: registering with Robinhood again", redirect_uri)
+        for key in ("client_info", "tokens", "obtained_at"):
+            data.pop(key, None)
+        store.write(data)
+
+    if public and pasted is None and not manual:
+        raise RuntimeError(f"A sign-in that returns to {redirect_uri} can only be finished from the dashboard.")
+
+    catcher = None if (manual or public) else _CallbackCatcher(config.OAUTH_CALLBACK_PORT)
 
     async def redirect_handler(authorization_url: str) -> None:
         nonlocal catcher
@@ -263,7 +285,7 @@ async def login(
         server_url=config.ROBINHOOD_MCP_URL,
         client_metadata=OAuthClientMetadata(
             client_name=config.OAUTH_CLIENT_NAME,
-            redirect_uris=[config.OAUTH_REDIRECT_URI],
+            redirect_uris=redirect_uris,
             grant_types=["authorization_code", "refresh_token"],
             response_types=["code"],
             token_endpoint_auth_method="none",

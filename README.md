@@ -693,14 +693,14 @@ ProfitBridge is multi-user. Each person creates an account with an email and a p
 | Sign up | Anyone who can open the app can create an account (the administrator can turn this off on the **Users** page) |
 | After signing in | **Where do you trade** until a country is chosen, then **connect your broker** until one is connected (or skipped) — **this is the next step on the live server** |
 | Connect, India | Paste a Groww credential on the Groww page. Nothing leaves this server except calls to Groww |
-| Connect, United States | Click **Connect Robinhood**, sign in on Robinhood's own page, approve. On the same machine the app continues by itself. From another machine the browser ends on a `127.0.0.1` page that does not load: copy that address and paste it into the box on the Connect page |
+| Connect, United States | Click **Connect Robinhood**, sign in on Robinhood's own page, approve. Robinhood sends the browser back to `https://profitbridge.ai/oauth/robinhood/callback`, which finishes the sign-in and shows "Robinhood is connected"; the dashboard continues by itself. (On a local PC without an https `PUBLIC_URL` it returns to `127.0.0.1:8765` instead, as before) |
 | Sign out | The button next to your name at the bottom of the sidebar |
 
 The **administrator** additionally sees the **Users** page (who has an account, broker connected or not, turn an account off, make someone an administrator, allow or stop new accounts) and the server settings (public address, tunnel, port). An administrator cannot see other people's portfolios, orders or secrets.
 
 One Robinhood sign-in runs at a time, because Robinhood sends every sign-in back to the same local port. A second person who clicks Connect during those seconds is asked to try again in a minute. Groww has no such limit, because nothing is redirected.
 
-**Using it from other computers.** This is already configured: `DASHBOARD_REMOTE=true` is set in the live `.env`, and everything is served over `https://profitbridge.ai`. Robinhood's sign-in for this kind of app returns to `127.0.0.1`, so when connecting Robinhood, the browser may land on a `127.0.0.1` page that doesn't load — copy that address and paste it into the box on the Connect page, as described above. Whether Robinhood accepts many people connecting through one hosted app is Robinhood's decision; read their Agentic Trading terms before offering this to others.
+**Using it from other computers.** This is already configured: `DASHBOARD_REMOTE=true` is set in the live `.env`, and everything is served over `https://profitbridge.ai`. Robinhood's sign-in returns to `https://profitbridge.ai/oauth/robinhood/callback` (worked out from `PUBLIC_URL`), so connecting works from any computer or phone with nothing to copy. The return trip is tied to the person by the sign-in's one-time `state`, not by the session cookie, which browsers do not send on a return from robinhood.com. If Robinhood ever refuses that address, set `OAUTH_REDIRECT_URI=http://127.0.0.1:8765/callback` in `.env` and restart: the old copy-and-paste box comes back. Whether Robinhood accepts many people connecting through one hosted app is Robinhood's decision; read their Agentic Trading terms before offering this to others.
 
 ## Connecting TradingView
 
@@ -763,7 +763,9 @@ Personal settings are saved with each account and changed on the Settings page. 
 | `DASHBOARD_REMOTE` (S) | false | **true** | Required for the dashboard to work through Nginx. Set deliberately — see [Commands used to get here](#commands-used-to-get-here-for-reference--repeating-on-a-new-box) |
 | `OPEN_DASHBOARD` (S) | true | irrelevant | Windows-only, no effect on a headless Linux server |
 | `TUNNEL_AUTOSTART` (S) | false | false | Not used — Nginx handles the public address instead of `cloudflared` |
-| `ROBINHOOD_MCP_URL`, `OAUTH_*` | | default | Normally left alone |
+| `OAUTH_REDIRECT_URI` (S) | empty | empty (automatic) | Where Robinhood sends the browser after approval. Empty: `PUBLIC_URL` + `/oauth/robinhood/callback` when `PUBLIC_URL` is https, otherwise `http://127.0.0.1:8765/callback` |
+| `OAUTH_CLIENT_NAME` (S) | ProfitBridge | **ProfitBridge** | The app name Robinhood shows on its approval page |
+| `ROBINHOOD_MCP_URL`, other `OAUTH_*` | | default | Normally left alone |
 
 Groww credentials are deliberately **not** in `.env`: every person adds their own on the Groww page, so one install can serve several Groww accounts.
 
@@ -942,6 +944,7 @@ therefore work unchanged, whichever broker an account uses.
 | Groww: `trades whole shares only` | India has no fractional shares. Send a whole number in `qty`, or let auto trading work it out |
 | Groww: a signal was skipped as `Market closed` | NSE and BSE run 9:15–15:30 IST, Monday to Friday. Add exchange holidays on the Tickers page |
 | Dashboard says the broker is offline | Open the **Robinhood** or **Groww** page and connect |
+| After approving Robinhood, the browser lands on `http://127.0.0.1:8765/callback?code=...` | The server is running older code, or `PUBLIC_URL` is not `https://profitbridge.ai`. Deploy the latest code, check `PUBLIC_URL`, restart, and press **Connect Robinhood** again |
 | Forgot a password | There is no email reset yet. An administrator can turn the account off; a new password currently needs a new account. Do not lose the administrator's password |
 | "Unsuccessful HTTP response" on Robinhood's site | Robinhood's page failed. Retry, try a private window, or contact Robinhood |
 | `Server disconnected` during login | Network problem reaching the broker. Try again |

@@ -957,7 +957,7 @@
         h("div", { class: "btn-row" },
           h("a", { class: "btn primary", href: ls.url, target: "_blank", rel: "noopener noreferrer" }, icon("link"), "Open Robinhood again"),
           h("button", { class: "btn ghost", onclick: async () => { await api("/api/robinhood/login/cancel", { method: "POST" }).catch(() => {}); showStart(); } }, "Cancel")),
-        pasteBox(onState));
+        ls.public_redirect ? null : pasteBox(onState));
     }
 
     function showDone() {
@@ -1985,7 +1985,7 @@
           h("a", { class: "btn primary", href: link, target: "_blank", rel: "noopener noreferrer" }, icon("link"), "Open Robinhood login"),
           h("button", { class: "btn", onclick: () => copyText(link, "Login link copied") }, icon("copy"), "Copy link"),
           h("button", { class: "btn ghost", onclick: async () => { await api("/api/robinhood/login/cancel", { method: "POST" }).catch(() => {}); showConnection(body); } }, "Cancel")) : null,
-        link ? pasteBox((st) => {
+        link && !ls.public_redirect ? pasteBox((st) => {
           if (st.state === "done") { state.session.robinhood_connected = true; toast("Robinhood is connected"); updateStatus(); showConnection(body); } else renderLoginBox(st);
         }) : null));
     }

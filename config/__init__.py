@@ -54,9 +54,15 @@ GROWW_API_BASE = (os.getenv("GROWW_API_BASE", "https://api.groww.in").strip() or
 # ---------------------------------------------------------------- Robinhood (United States)
 ROBINHOOD_MCP_URL = os.getenv("ROBINHOOD_MCP_URL", "https://agent.robinhood.com/mcp/trading").strip()
 OAUTH_SCOPE = os.getenv("OAUTH_SCOPE", "internal").strip()
-OAUTH_CLIENT_NAME = os.getenv("OAUTH_CLIENT_NAME", "TradingView Webhook Bridge").strip()
+OAUTH_CLIENT_NAME = os.getenv("OAUTH_CLIENT_NAME", "ProfitBridge").strip()
 OAUTH_CALLBACK_PORT = _int("OAUTH_CALLBACK_PORT", 8765)
-OAUTH_REDIRECT_URI = f"http://127.0.0.1:{OAUTH_CALLBACK_PORT}/callback"
+# Where Robinhood sends the browser back after the person approves.
+# The local catcher (used on a PC, and by the command-line login):
+OAUTH_LOOPBACK_REDIRECT_URI = f"http://127.0.0.1:{OAUTH_CALLBACK_PORT}/callback"
+# Empty = automatic: the public address when PUBLIC_URL is https (a hosted install),
+# otherwise the local catcher. Set it to force one address.
+OAUTH_REDIRECT_URI = os.getenv("OAUTH_REDIRECT_URI", "").strip()
+ROBINHOOD_CALLBACK_PATH = "/oauth/robinhood/callback"
 
 # ---------------------------------------------------------------- webhook
 HOST = os.getenv("HOST", "127.0.0.1").strip()
@@ -71,6 +77,18 @@ TRADINGVIEW_IPS = {"52.89.214.238", "34.212.75.30", "54.218.53.128", "52.32.178.
 # Your public address (e.g. the Cloudflare Tunnel URL). Only used to show the
 # webhook URL and alert messages in the dashboard.
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
+
+
+
+def oauth_redirect_uri() -> str:
+    """The return address the dashboard's Robinhood sign-in uses (read at call time, so a
+    PUBLIC_URL changed in the dashboard takes effect without a restart)."""
+    if OAUTH_REDIRECT_URI:
+        return OAUTH_REDIRECT_URI
+    if PUBLIC_URL.startswith("https://"):
+        return PUBLIC_URL + ROBINHOOD_CALLBACK_PATH
+    return OAUTH_LOOPBACK_REDIRECT_URI
+
 
 # How much is written to storage/logs/bridge.log and the Logs page.
 # INFO is the normal level. DEBUG adds every single call made to a broker.

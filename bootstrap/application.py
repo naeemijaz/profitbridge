@@ -49,7 +49,7 @@ async def lifespan(_: FastAPI):
         await found.stop()
 
 
-app = FastAPI(title="TradingView -> Robinhood / Groww bridge", docs_url=None, redoc_url=None, openapi_url=None,
+app = FastAPI(title="ProfitBridge", docs_url=None, redoc_url=None, openapi_url=None,
               lifespan=lifespan)
 
 
