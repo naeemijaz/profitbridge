@@ -765,18 +765,40 @@
   // Box to finish the sign-in by pasting the address the browser ended on.
   function pasteBox(onState) {
     const input = h("input", { class: "input", placeholder: "http://127.0.0.1:8765/callback?code=…", autocomplete: "off", spellcheck: "false" });
-    const btn = h("button", { class: "btn", type: "submit" }, "Finish");
-    return h("form", { class: "paste-box", onsubmit: async (e) => {
-      e.preventDefault();
+    const btn = h("button", { class: "btn primary", type: "submit" }, "Finish");
+    async function finish() {
       if (!input.value.trim()) { input.focus(); return; }
       btn.disabled = true;
       try { onState(await api("/api/robinhood/login/complete", { method: "POST", body: { url: input.value.trim() } })); }
       catch (ex) { toast(ex.message, "error", 7000); }
       btn.disabled = false;
-    } },
-      h("div", { class: "paste-help" }, h("b", null, "Did the browser end on a page that will not load?"),
-        " That happens when ProfitBridge runs on another computer. Copy the whole address from that tab's address bar and paste it here."),
-      h("div", { class: "paste-row" }, input, btn));
+    }
+    // Paste and finish in one click (the browser asks once for clipboard access).
+    const pasteBtn = navigator.clipboard && navigator.clipboard.readText ? h("button", { class: "btn", type: "button", onclick: async () => {
+      try {
+        const text = (await navigator.clipboard.readText()).trim();
+        if (!/[?&](code|error)=/.test(text)) { toast("The copied text is not the Robinhood address. Copy the whole address bar of the 127.0.0.1 tab.", "error", 7000); return; }
+        input.value = text;
+        finish();
+      } catch (ex) { toast("The browser did not allow reading the clipboard. Paste the address into the box instead.", "error", 7000); input.focus(); }
+    } }, icon("copy"), "Paste & finish") : null;
+    // Pasting into the box finishes by itself.
+    input.addEventListener("paste", () => setTimeout(() => { if (/[?&](code|error)=/.test(input.value)) finish(); }, 0));
+    const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+    return h("form", { class: "paste-box", onsubmit: (e) => { e.preventDefault(); finish(); } },
+      h("div", { class: "paste-help" }, local
+        ? [h("b", null, "Did the browser end on a page that will not load?"), " Copy the whole address from that tab's address bar and paste it here."]
+        : [h("b", null, "After you approve, Robinhood opens a page at 127.0.0.1 that says it can't be reached. That is expected."),
+           " Copy the whole address from that tab's address bar (it starts with http://127.0.0.1:8765/callback?code=), then press ",
+           h("b", null, "Paste & finish"), " or paste it below."]),
+      h("div", { class: "paste-row" }, input, pasteBtn, btn));
+  }
+
+  // The last step of the Robinhood sign-in, as the person will see it.
+  function rhReturnStep() {
+    const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+    return local ? "Come back here. This page continues by itself."
+      : "Copy the address of the 127.0.0.1 page it ends on and paste it below.";
   }
 
   // ---------------------------------------------------------------- Groww: API key form
@@ -953,7 +975,7 @@
         h("ol", { class: "steps" },
           h("li", null, "Sign in on the Robinhood tab that opened."),
           h("li", null, "Approve access for the agent."),
-          h("li", null, "Come back here. This page continues by itself.")),
+          h("li", null, ls.public_redirect ? "Come back here. This page continues by itself." : rhReturnStep())),
         h("div", { class: "btn-row" },
           h("a", { class: "btn primary", href: ls.url, target: "_blank", rel: "noopener noreferrer" }, icon("link"), "Open Robinhood again"),
           h("button", { class: "btn ghost", onclick: async () => { await api("/api/robinhood/login/cancel", { method: "POST" }).catch(() => {}); showStart(); } }, "Cancel")),
@@ -1980,7 +2002,7 @@
         link ? h("ol", { class: "steps" },
           h("li", null, "Click ", h("b", null, "Open Robinhood login"), " and sign in."),
           h("li", null, "Approve access for the agent."),
-          h("li", null, "Come back here. This page updates by itself.")) : null,
+          h("li", null, ls.public_redirect ? "Come back here. This page updates by itself." : rhReturnStep())) : null,
         link ? h("div", { class: "btn-row" },
           h("a", { class: "btn primary", href: link, target: "_blank", rel: "noopener noreferrer" }, icon("link"), "Open Robinhood login"),
           h("button", { class: "btn", onclick: () => copyText(link, "Login link copied") }, icon("copy"), "Copy link"),

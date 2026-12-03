@@ -59,8 +59,10 @@ OAUTH_CALLBACK_PORT = _int("OAUTH_CALLBACK_PORT", 8765)
 # Where Robinhood sends the browser back after the person approves.
 # The local catcher (used on a PC, and by the command-line login):
 OAUTH_LOOPBACK_REDIRECT_URI = f"http://127.0.0.1:{OAUTH_CALLBACK_PORT}/callback"
-# Empty = automatic: the public address when PUBLIC_URL is https (a hosted install),
-# otherwise the local catcher. Set it to force one address.
+# Empty = the local catcher. Robinhood's Agentic Trading only accepts 127.0.0.1 for this kind of
+# app (tested 2026-12-03: https://profitbridge.ai/oauth/robinhood/callback ends on robinhood.com/oauth/error),
+# so on a hosted install the person pastes the 127.0.0.1 address into the Connect page.
+# Set it to https://<domain>/oauth/robinhood/callback only if Robinhood starts allowing that.
 OAUTH_REDIRECT_URI = os.getenv("OAUTH_REDIRECT_URI", "").strip()
 ROBINHOOD_CALLBACK_PATH = "/oauth/robinhood/callback"
 
@@ -83,11 +85,7 @@ PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
 def oauth_redirect_uri() -> str:
     """The return address the dashboard's Robinhood sign-in uses (read at call time, so a
     PUBLIC_URL changed in the dashboard takes effect without a restart)."""
-    if OAUTH_REDIRECT_URI:
-        return OAUTH_REDIRECT_URI
-    if PUBLIC_URL.startswith("https://"):
-        return PUBLIC_URL + ROBINHOOD_CALLBACK_PATH
-    return OAUTH_LOOPBACK_REDIRECT_URI
+    return OAUTH_REDIRECT_URI or OAUTH_LOOPBACK_REDIRECT_URI
 
 
 # How much is written to storage/logs/bridge.log and the Logs page.

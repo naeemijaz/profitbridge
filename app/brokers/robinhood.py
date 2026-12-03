@@ -211,7 +211,8 @@ async def login(
     # address changed (for example the bridge moved from a PC to profitbridge.ai), register again.
     data = store.read()
     registered = [str(u) for u in ((data.get("client_info") or {}).get("redirect_uris") or [])]
-    if data.get("client_info") and redirect_uri not in registered:
+    stale = redirect_uri not in registered or (not public and any(u != redirect_uri for u in registered))
+    if data.get("client_info") and stale:
         log.info("Robinhood return address is now %s: registering with Robinhood again", redirect_uri)
         for key in ("client_info", "tokens", "obtained_at"):
             data.pop(key, None)
