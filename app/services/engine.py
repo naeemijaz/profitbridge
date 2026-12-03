@@ -521,7 +521,7 @@ class Bridge:
             except LoginRequired as exc:
                 self.login_problem = str(exc)
                 if time.time() - last_warning > 3600:
-                    log.error("%s", exc)
+                    log.warning("%s", exc)
                     last_warning = time.time()
             except Exception:
                 log.exception("Token keep-alive failed (will retry)")

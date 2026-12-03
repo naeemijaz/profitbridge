@@ -5,13 +5,16 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import time
 
-from fastapi import HTTPException
+from fastapi import Depends, HTTPException
 from fastapi.responses import Response
 
+import config
+from app.models import accounts
 from app.models import database as db
-from app.http.kernel import api
+from app.http.kernel import admin_only, api
 
 
 
@@ -82,16 +85,76 @@ async def order_detail(order_id: int):
     return row
 
 
+def _members_view() -> bool:
+    """Members see their activity; administrators see every technical line."""
+    return not accounts.require().is_admin
+
+
 @api.get("/logs")
 async def logs(level: str = "", q: str = "", after_id: int = 0, before_id: int = 0, limit: int = 200):
-    return {"items": db.list_logs(level=level, q=q, after_id=after_id, before_id=before_id, limit=limit)}
+    activity = _members_view()
+    return {"activity": activity,
+            "items": db.list_logs(level=level, q=q, after_id=after_id, before_id=before_id, limit=limit, activity=activity)}
 
 
 @api.get("/logs/export.txt")
 async def logs_txt(level: str = "", q: str = ""):
-    rows = db.all_logs_for_export(level=level, q=q)
-    lines = [f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(r['ts']))} {r['level']:<8} {r['logger']}: {r['message']}"
-             for r in reversed(rows)]
-    name = f"profitbridge-logs-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+    activity = _members_view()
+    rows = db.all_logs_for_export(level=level, q=q, activity=activity)
+    if activity:
+        lines = [f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(r['ts']))} {r['level']:<8} {r['message']}"
+                 for r in reversed(rows)]
+    else:
+        lines = [f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(r['ts']))} {r['level']:<8} {r['logger']}: {r['message']}"
+                 for r in reversed(rows)]
+    name = f"profitbridge-{'activity' if activity else 'logs'}-{time.strftime('%Y%m%d-%H%M%S')}.txt"
     return Response("\n".join(lines) + "\n", media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ============================================================================= server log (administrators)
+_ENTRY_START = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d{3} (DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+([^:]+): ?(.*)$")
+_LEVELS = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
+
+
+def _server_log_entries(tail_bytes: int = 2_000_000) -> list[dict]:
+    """The newest part of storage/logs/bridge.log as entries (a traceback stays with its line).
+    This file has every account's lines, plus lines that belong to no account (start-up, webhook)."""
+    path = config.LOG_DIR / "bridge.log"
+    if not path.exists():
+        return []
+    with open(path, "rb") as fh:
+        fh.seek(0, 2)
+        size = fh.tell()
+        fh.seek(max(0, size - tail_bytes))
+        text = fh.read().decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    if size > tail_bytes and lines:
+        lines = lines[1:]                      # the first line was cut in half
+    entries: list[dict] = []
+    for raw in lines:
+        m = _ENTRY_START.match(raw)
+        if m:
+            entries.append({"time": m.group(1), "level": m.group(2), "logger": m.group(3).strip(), "message": m.group(4)})
+        elif entries:
+            entries[-1]["message"] += "\n" + raw
+    return entries
+
+
+@api.get("/admin/server-log", dependencies=[Depends(admin_only)])
+async def server_log(level: str = "", q: str = "", limit: int = 300):
+    floor = _LEVELS.get(level.upper(), 0)
+    needle = q.lower()
+    out = [e for e in _server_log_entries()
+           if _LEVELS.get(e["level"], 0) >= floor and (not needle or needle in (e["message"] + " " + e["logger"]).lower())]
+    limit = max(1, min(int(limit), 2000))
+    return {"file": str(config.LOG_DIR / "bridge.log"), "items": list(reversed(out[-limit:]))}
+
+
+@api.get("/admin/server-log.txt", dependencies=[Depends(admin_only)])
+async def server_log_txt():
+    path = config.LOG_DIR / "bridge.log"
+    body = path.read_bytes() if path.exists() else b""
+    name = f"profitbridge-server-log-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+    return Response(body, media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})

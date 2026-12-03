@@ -502,6 +502,7 @@
     return BASE_PAGES.map((p) => {
       if (p.id === "robinhood") return isGroww() ? { ...p, id: "groww", label: "Groww" } : p;
       if (p.id === "tools") return { ...p, label: `${brokerName()} tools` };
+      if (p.id === "logs") return { ...p, label: isAdmin() ? "Logs" : "Activity" };
       return p;
     });
   }
@@ -762,60 +763,78 @@
   }
 
   // ---------------------------------------------------------------- Connect your Robinhood (first step after sign in)
-  // Box to finish the sign-in by pasting the address the browser ended on.
-  function pasteBox(onState) {
-    const input = h("input", { class: "input", placeholder: "http://127.0.0.1:8765/callback?code=…", autocomplete: "off", spellcheck: "false" });
-    const btn = h("button", { class: "btn primary", type: "submit" }, "Finish");
-    async function finish() {
-      if (!input.value.trim()) { input.focus(); return; }
+  // Last step of the Robinhood sign-in on a hosted install.
+  // Robinhood's Agentic Trading only returns to http://127.0.0.1:8765/callback: sending it to
+  // https://profitbridge.ai was tried and Robinhood refused it (robinhood.com/oauth/error). On a
+  // server that page cannot load, so the person copies its address and comes back. This picks the
+  // address up from the clipboard (on returning to the tab, on Ctrl+V anywhere, or on the button)
+  // and finishes. There is no text box to fill in.
+  const IS_LOCAL = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+  const RH_RETURN_RE = /127\.0\.0\.1:\d+\/callback\?.*(code|error)=/;
+
+  function clipboardFinish(onState) {
+    let busy = false;
+    let tried = "";
+    const btn = h("button", { class: "btn primary", type: "button" }, icon("check"), "Finish connecting");
+    const box = h("div", { class: "rh-finish" },
+      h("div", { class: "rh-finish-text" },
+        h("b", null, "Last step. "),
+        "After you approve, Robinhood ends on a page that says ", h("i", null, "This site can't be reached"),
+        ". That is normal for Robinhood's agent sign-in. Copy that page's address (click the address bar, press Ctrl+C) and come back to this tab: it connects by itself."),
+      h("div", { class: "rh-finish-row" }, btn, h("span", { class: "small muted" }, "or press Ctrl+V on this page")));
+
+    async function finishWith(text) {
+      if (busy) return;
+      busy = true;
       btn.disabled = true;
-      try { onState(await api("/api/robinhood/login/complete", { method: "POST", body: { url: input.value.trim() } })); }
+      try { onState(await api("/api/robinhood/login/complete", { method: "POST", body: { url: text } })); }
       catch (ex) { toast(ex.message, "error", 7000); }
+      busy = false;
       btn.disabled = false;
     }
-    // Paste and finish in one click (the browser asks once for clipboard access).
-    const pasteBtn = navigator.clipboard && navigator.clipboard.readText ? h("button", { class: "btn", type: "button", onclick: async () => {
-      try {
-        const text = (await navigator.clipboard.readText()).trim();
-        if (!/[?&](code|error)=/.test(text)) { toast("The copied text is not the Robinhood address. Copy the whole address bar of the 127.0.0.1 tab.", "error", 7000); return; }
-        input.value = text;
-        finish();
-      } catch (ex) { toast("The browser did not allow reading the clipboard. Paste the address into the box instead.", "error", 7000); input.focus(); }
-    } }, icon("copy"), "Paste & finish") : null;
-    // Pasting into the box finishes by itself.
-    input.addEventListener("paste", () => setTimeout(() => { if (/[?&](code|error)=/.test(input.value)) finish(); }, 0));
-    // Coming back to this tab with the address already copied finishes by itself too: Robinhood's
-    // code only lives a short time, so every second saved matters. (The browser asks once for
-    // clipboard access; if it is refused, the button and the box still work.)
-    let tried = "";
-    async function fromClipboard() {
-      if (!document.contains(form)) { window.removeEventListener("focus", fromClipboard); document.removeEventListener("visibilitychange", onVisible); return; }
-      if (btn.disabled || !navigator.clipboard || !navigator.clipboard.readText) return;
-      try {
-        const text = (await navigator.clipboard.readText()).trim();
-        if (text && text !== tried && /127\.0\.0\.1:\d+\/callback\?.*(code|error)=/.test(text)) { tried = text; input.value = text; finish(); }
-      } catch (ex) { /* no clipboard permission: the person pastes by hand */ }
+    function use(text, manual) {
+      text = (text || "").trim();
+      if (!RH_RETURN_RE.test(text)) {
+        if (manual) toast("Copy the address of the Robinhood page that could not be reached first. It starts with http://127.0.0.1:8765/callback.", "error", 8000);
+        return;
+      }
+      if (text === tried && !manual) return;
+      tried = text;
+      finishWith(text);
     }
-    function onVisible() { if (document.visibilityState === "visible") fromClipboard(); }
-    window.addEventListener("focus", fromClipboard);
+    async function fromClipboard(manual) {
+      if (!document.contains(box)) { stop(); return; }
+      if (busy || !navigator.clipboard || !navigator.clipboard.readText) {
+        if (manual && !busy) toast("This browser cannot read the clipboard here. Press Ctrl+V on this page instead.", "error", 8000);
+        return;
+      }
+      try { use(await navigator.clipboard.readText(), manual); }
+      catch (ex) {
+        if (manual) toast("The browser blocked the clipboard. Press Ctrl+V on this page, or allow Clipboard for this site (icon left of the address bar → Site settings).", "error", 9000);
+      }
+    }
+    const onFocus = () => fromClipboard(false);
+    const onVisible = () => { if (document.visibilityState === "visible") fromClipboard(false); };
+    const onPaste = (e) => {
+      if (!document.contains(box)) { stop(); return; }
+      const text = e.clipboardData ? e.clipboardData.getData("text") : "";
+      if (RH_RETURN_RE.test(text)) { e.preventDefault(); use(text, true); }
+    };
+    function stop() {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("paste", onPaste);
+    }
+    window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
-    const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-    const form = h("form", { class: "paste-box", onsubmit: (e) => { e.preventDefault(); finish(); } },
-      h("div", { class: "paste-help" }, local
-        ? [h("b", null, "Did the browser end on a page that will not load?"), " Copy the whole address from that tab's address bar and paste it here."]
-        : [h("b", null, "After you approve, Robinhood opens a page at 127.0.0.1 that says it can't be reached. That is expected."),
-           " Copy the whole address from that tab's address bar (it starts with http://127.0.0.1:8765/callback?code=) and come straight back to this tab: it finishes by itself. Otherwise press ",
-           h("b", null, "Paste & finish"), " or paste it below. Be quick: Robinhood's code expires within about a minute."]),
-      h("div", { class: "paste-row" }, input, pasteBtn, btn));
-    return form;
+    document.addEventListener("paste", onPaste);
+    btn.onclick = () => fromClipboard(true);
+    return box;
   }
 
-  // The last step of the Robinhood sign-in, as the person will see it.
-  function rhReturnStep() {
-    const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-    return local ? "Come back here. This page continues by itself."
-      : "Copy the address of the 127.0.0.1 page it ends on and paste it below.";
-  }
+  // Does this sign-in need the copy step? Not when the dashboard runs on the same computer
+  // (the bridge catches the return itself), nor if Robinhood ever returns to the domain.
+  const rhNeedsCopy = (ls) => !(ls && ls.public_redirect) && !IS_LOCAL;
 
   // ---------------------------------------------------------------- Groww: API key form
   // Groww gives an access token for an API key plus either the API secret (approved once a day
@@ -991,11 +1010,11 @@
         h("ol", { class: "steps" },
           h("li", null, "Sign in on the Robinhood tab that opened."),
           h("li", null, "Approve access for the agent."),
-          h("li", null, ls.public_redirect ? "Come back here. This page continues by itself." : rhReturnStep())),
+          h("li", null, rhNeedsCopy(ls) ? "Copy the address of the page Robinhood ends on and come back here." : "Come back here. This page continues by itself.")),
         h("div", { class: "btn-row" },
           h("a", { class: "btn primary", href: ls.url, target: "_blank", rel: "noopener noreferrer" }, icon("link"), "Open Robinhood again"),
           h("button", { class: "btn ghost", onclick: async () => { await api("/api/robinhood/login/cancel", { method: "POST" }).catch(() => {}); showStart(); } }, "Cancel")),
-        ls.public_redirect ? null : pasteBox(onState));
+        rhNeedsCopy(ls) ? clipboardFinish(onState) : null);
     }
 
     function showDone() {
@@ -1893,29 +1912,61 @@
     state.onChange = () => load();
   };
 
-  // ---------------------------------------------------------------- Logs
+  // ---------------------------------------------------------------- Logs (administrators) / Activity (members)
+  // Members see what happened in their account in plain words. Administrators see every technical
+  // line of their own account, and the server log with every account and the start-up lines.
   RENDER.logs = async (root, top) => {
+    const admin = isAdmin();
+    const LEVEL_WORD = { INFO: "Info", WARNING: "Warning", ERROR: "Problem", CRITICAL: "Problem", DEBUG: "Debug" };
     const f = { level: "", q: "" };
+    let view = "mine";          // "mine" | "server" (administrators only)
     let maxId = 0;
     let minId = 0;
     let liveOn = true;
+    let serverTop = "";
     const list = h("div", { class: "log-list" });
     const olderBtn = h("button", { class: "btn sm", onclick: () => loadOlder() }, "Load older");
+    const foot = h("span", null);
     const liveLabel = h("span", { class: "flex small muted" }, h("span", { class: "live-dot" }), "Live");
 
     function line(r) {
+      if (!admin) {
+        return h("div", { class: "log-line activity" },
+          h("span", { class: "t" }, fmtFull(r.ts)),
+          h("span", { class: `lv lv-${r.level}` }, h("span", null, LEVEL_WORD[r.level] || r.level)),
+          h("span", { class: "m" }, r.message));
+      }
       return h("div", { class: "log-line" },
-        h("span", { class: "t" }, fmtFull(r.ts)),
+        h("span", { class: "t" }, r.time || fmtFull(r.ts)),
         h("span", { class: `lv lv-${r.level}` }, h("span", null, r.level)),
         h("span", { class: "lg", title: r.logger }, r.logger),
         h("span", { class: "m" }, r.message));
     }
 
+    const empty = () => emptyState(admin ? "No log lines" : "No activity yet",
+      f.q || f.level ? "Try other filters." : (admin ? "Bridge activity will be logged here." : "Connections, signals and orders in your account show up here."));
+
+    async function loadServer() {
+      const params = new URLSearchParams({ level: f.level, q: f.q, limit: 400 });
+      const r = await api(`/api/admin/server-log?${params}`);
+      foot.textContent = `Every account and the start-up lines, from ${r.file}`;
+      olderBtn.style.display = "none";
+      const key = r.items.length ? `${r.items[0].time}|${r.items[0].message}|${r.items.length}` : "";
+      if (key === serverTop && list.firstChild) return;
+      serverTop = key;
+      clear(list);
+      if (!r.items.length) { list.appendChild(empty()); return; }
+      r.items.forEach((x) => list.appendChild(line(x)));
+    }
+
     async function loadFresh() {
+      if (view === "server") { serverTop = ""; return loadServer(); }
       const params = new URLSearchParams({ level: f.level, q: f.q, limit: 200 });
       const r = await api(`/api/logs?${params}`);
+      foot.textContent = admin ? "Your account only. Also written to storage/logs/bridge.log on the server." : "";
+      olderBtn.style.display = "";
       clear(list);
-      if (!r.items.length) { list.appendChild(emptyState("No log lines", f.q || f.level ? "Try other filters." : "Bridge activity will be logged here.")); maxId = 0; minId = 0; return; }
+      if (!r.items.length) { list.appendChild(empty()); maxId = 0; minId = 0; return; }
       r.items.forEach((x) => list.appendChild(line(x)));
       maxId = r.items[0].id;
       minId = r.items[r.items.length - 1].id;
@@ -1925,6 +1976,7 @@
     async function loadNew() {
       if (!liveOn || document.hidden) return;
       try {
+        if (view === "server") { await loadServer(); return; }
         const params = new URLSearchParams({ level: f.level, q: f.q, after_id: maxId, limit: 500 });
         const r = await api(`/api/logs?${params}`);
         if (!r.items.length) return;
@@ -1936,7 +1988,7 @@
     }
 
     async function loadOlder() {
-      if (!minId) return;
+      if (!minId || view === "server") return;
       olderBtn.disabled = true;
       try {
         const params = new URLSearchParams({ level: f.level, q: f.q, before_id: minId, limit: 200 });
@@ -1949,17 +2001,37 @@
 
     const reload = () => loadFresh().catch((e) => { clear(list).appendChild(errorBox(e)); });
     const liveSwitch = switchInput(true, (on) => { liveOn = on; liveLabel.style.visibility = on ? "visible" : "hidden"; if (on) loadNew(); }, "Live updates");
+
+    let seg = null;
+    if (admin) {
+      const bMine = h("button", { class: "active", type: "button" }, "My account");
+      const bServer = h("button", { type: "button" }, "Server log (all accounts)");
+      const pick = (v) => { view = v; bMine.classList.toggle("active", v === "mine"); bServer.classList.toggle("active", v === "server"); reload(); };
+      bMine.onclick = () => pick("mine");
+      bServer.onclick = () => pick("server");
+      seg = h("div", { class: "segmented", role: "group", "aria-label": "Which log" }, bMine, bServer);
+    }
+
+    const levels = admin
+      ? [["", "All levels"], ["INFO", "Info and above"], ["WARNING", "Warnings and errors"], ["ERROR", "Errors only"]]
+      : [["", "Everything"], ["WARNING", "Warnings and problems"], ["ERROR", "Problems only"]];
     const filters = h("div", { class: "filters" },
-      h("input", { class: "input search", placeholder: "Search messages…", oninput: debounce((e) => { f.q = e.target.value.trim(); reload(); }, 300) }),
-      selectInput([["", "All levels"], ["INFO", "Info and above"], ["WARNING", "Warnings and errors"], ["ERROR", "Errors only"]], f.level, (v) => { f.level = v; reload(); }),
+      seg,
+      h("input", { class: "input search", placeholder: admin ? "Search messages…" : "Search your activity…", oninput: debounce((e) => { f.q = e.target.value.trim(); reload(); }, 300) }),
+      selectInput(levels, f.level, (v) => { f.level = v; reload(); }),
       h("div", { class: "grow" }),
       liveLabel, liveSwitch);
 
-    put(top, h("button", { class: "btn sm", onclick: () => { window.location.href = `/api/logs/export.txt?${new URLSearchParams(f)}`; } }, icon("download"), "Download"),
+    const download = () => {
+      window.location.href = view === "server" ? "/api/admin/server-log.txt" : `/api/logs/export.txt?${new URLSearchParams(f)}`;
+    };
+    put(top, h("button", { class: "btn sm", onclick: download }, icon("download"), "Download"),
       h("button", { class: "btn sm", onclick: reload }, icon("refresh"), "Refresh"));
-    put(clear(root), 
-      h("div", { class: "page-head" }, h("div", null, h("p", null, "Everything the bridge logs, saved permanently. Newest at the top."))),
-      h("section", { class: "card" }, filters, list, h("div", { class: "table-foot" }, h("span", null, "Also saved in logs\\bridge.log"), olderBtn)));
+    put(clear(root),
+      h("div", { class: "page-head" }, h("div", null, h("p", null, admin
+        ? "Every technical line, saved permanently. Newest at the top. Members only see a plain Activity view of their own account."
+        : "What happened in your account: broker connection, signals, orders and problems. Newest at the top."))),
+      h("section", { class: "card" }, filters, list, h("div", { class: "table-foot" }, foot, olderBtn)));
     await loadFresh();
     addTimer(loadNew, 3000);
   };
@@ -2018,12 +2090,12 @@
         link ? h("ol", { class: "steps" },
           h("li", null, "Click ", h("b", null, "Open Robinhood login"), " and sign in."),
           h("li", null, "Approve access for the agent."),
-          h("li", null, ls.public_redirect ? "Come back here. This page updates by itself." : rhReturnStep())) : null,
+          h("li", null, rhNeedsCopy(ls) ? "Copy the address of the page Robinhood ends on and come back here." : "Come back here. This page updates by itself.")) : null,
         link ? h("div", { class: "btn-row" },
           h("a", { class: "btn primary", href: link, target: "_blank", rel: "noopener noreferrer" }, icon("link"), "Open Robinhood login"),
           h("button", { class: "btn", onclick: () => copyText(link, "Login link copied") }, icon("copy"), "Copy link"),
           h("button", { class: "btn ghost", onclick: async () => { await api("/api/robinhood/login/cancel", { method: "POST" }).catch(() => {}); showConnection(body); } }, "Cancel")) : null,
-        link && !ls.public_redirect ? pasteBox((st) => {
+        link && rhNeedsCopy(ls) ? clipboardFinish((st) => {
           if (st.state === "done") { state.session.robinhood_connected = true; toast("Robinhood is connected"); updateStatus(); showConnection(body); } else renderLoginBox(st);
         }) : null));
     }

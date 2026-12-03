@@ -305,11 +305,11 @@ def all_alerts_for_export(**filters: Any) -> list[dict[str, Any]]:
     return items
 
 
-def all_logs_for_export(level: str = "", q: str = "") -> list[dict[str, Any]]:
+def all_logs_for_export(level: str = "", q: str = "", activity: bool = False) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     before = 0
     while True:
-        chunk = list_logs(level=level, q=q, before_id=before, limit=1000)
+        chunk = list_logs(level=level, q=q, before_id=before, limit=1000, activity=activity)
         out.extend(chunk)
         if len(chunk) < 1000:
             return out
@@ -378,11 +378,33 @@ def all_orders_for_export(**filters: Any) -> list[dict[str, Any]]:
     return items
 
 
+# What a member (not an administrator) sees on the Activity page: ProfitBridge's own lines about
+# their account, first line only, without library errors, tracebacks or sign-in plumbing.
+ACTIVITY_LOGGERS = ("bridge", "dashboard", "groww", "rh_client")
+ACTIVITY_HIDDEN = (
+    "%sign-in link created%", "%code received%", "%registering with Robinhood again%", "Logging at %",
+    "Token refresh rejected%", "Token keep-alive failed%", "Worker error%", "Order tracking failed%",
+    "Could not %", "%crashed%", "Request to %", "Response from %", "Calling %", "%Traceback%",
+)
+
+
+def _activity_text(message: str) -> str:
+    first = (message or "").split("\n", 1)[0].strip()
+    return first[:500]
+
+
 def list_logs(*, level: str = "", q: str = "", after_id: int = 0, before_id: int = 0,
-              limit: int = 200) -> list[dict[str, Any]]:
+              limit: int = 200, activity: bool = False) -> list[dict[str, Any]]:
     where: list[str] = []
     params: list = []
     levels = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
+    if activity:
+        where.append(f"logger IN ({','.join('?' * len(ACTIVITY_LOGGERS))})")
+        params.extend(ACTIVITY_LOGGERS)
+        where.append("level IN ('INFO','WARNING','ERROR','CRITICAL')")
+        for pattern in ACTIVITY_HIDDEN:
+            where.append("message NOT LIKE ?")
+            params.append(pattern)
     if level and level.upper() in levels:
         allowed = [name for name, n in levels.items() if n >= levels[level.upper()]]
         where.append(f"level IN ({','.join('?' * len(allowed))})")
@@ -398,9 +420,11 @@ def list_logs(*, level: str = "", q: str = "", after_id: int = 0, before_id: int
         params.append(int(before_id))
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     limit = max(1, min(int(limit), 1000))
-    if after_id:  # live tail: oldest first
-        return _query(f"SELECT * FROM logs{clause} ORDER BY id ASC LIMIT ?", [*params, limit])
-    return _query(f"SELECT * FROM logs{clause} ORDER BY id DESC LIMIT ?", [*params, limit])
+    order = "ASC" if after_id else "DESC"   # live tail: oldest first
+    rows = _query(f"SELECT * FROM logs{clause} ORDER BY id {order} LIMIT ?", [*params, limit])
+    if activity:
+        rows = [{"id": r["id"], "ts": r["ts"], "level": r["level"], "message": _activity_text(r["message"])} for r in rows]
+    return rows
 
 
 # ----------------------------------------------------------------------------- stats

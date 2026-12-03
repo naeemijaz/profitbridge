@@ -488,6 +488,11 @@ pre.json { margin: 0; padding: 14px 16px; background: var(--surface-2); border: 
 .log-line .lv span { padding: 1px 7px; border-radius: 6px; font-size: 11px; }
 .log-line .lg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .log-line .m { color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.log-line.activity { grid-template-columns: 148px 86px minmax(0, 1fr); font-family: var(--sans); font-size: 13.5px; }
+.rh-finish { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px dashed var(--border-strong); border-radius: var(--r); }
+.rh-finish-text { font-size: 13px; color: var(--muted); line-height: 1.55; }
+.rh-finish-text b { color: var(--text-2); }
+.rh-finish-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .lv-INFO span { background: color-mix(in srgb, var(--blue) 13%, transparent); color: var(--blue); }
 .lv-WARNING span { background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); }
 .lv-ERROR span, .lv-CRITICAL span { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
@@ -540,12 +545,6 @@ pre.json { margin: 0; padding: 14px 16px; background: var(--surface-2); border: 
 .connect-points svg { width: 18px; height: 18px; flex-shrink: 0; margin-top: 2px; color: var(--accent); }
 .connect-points b { color: var(--text); }
 .connect-wait, .connect-done { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: var(--r); background: var(--surface-2); }
-.paste-box { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px dashed var(--border-strong); border-radius: var(--r); }
-.paste-help { font-size: 13px; color: var(--muted); line-height: 1.5; }
-.paste-help b { color: var(--text-2); }
-.paste-row { display: flex; gap: 8px; }
-.paste-row .input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; }
-@media (max-width: 560px) { .paste-row { flex-wrap: wrap; } .paste-row .input { flex-basis: 100%; } .paste-row .btn { flex: 1; } }
 .user-chip { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-sm); }
 .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; font-weight: 700; font-size: 13.5px;
   color: var(--accent-ink); background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
@@ -580,7 +579,7 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 2px 6px; border-radi
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .setting-row { flex-direction: column; align-items: stretch; gap: 10px; }
   .setting-row .control { width: 100%; justify-content: flex-start; }
-  .log-line { grid-template-columns: 1fr; gap: 2px; }
+  .log-line, .log-line.activity { grid-template-columns: 1fr; gap: 2px; }
   .kv, .kv.wide { grid-template-columns: 1fr; gap: 2px 0; }
   .kv dd { margin-bottom: 8px; }
   .path-row { grid-template-columns: minmax(0, 1fr); gap: 0; }

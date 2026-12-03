@@ -561,7 +561,7 @@ Sign in at **https://profitbridge.ai**. `DASHBOARD_REMOTE=true` is set on the pr
 | **Dashboard** | Your portfolio, live: account value with a chart (1D, 1W, 1M, 3M, All), profit for the chosen period, open profit, realized profit, trades executed, win rate, holdings and closed trades. Below it the signal path (TradingView → ProfitBridge → your broker), today's numbers, a 14-day activity chart, your limits, and the latest alerts and orders |
 | **Auto trading** | Subscribe to the administrator's tickers with the amount you want to invest, and see money, profit and trades per subscription |
 | **Orders** | Every order attempt with the exact arguments sent to the broker, the broker's answer, and the order's current state there: working, filled (with quantity and average price), cancelled or rejected. Filter by status, asset, live or dry run. Export to CSV |
-| **Logs** | Every log line, with live updates, search and download. See [The activity log](#the-activity-log) |
+| **Logs** (administrators) / **Activity** (members) | Members see a plain list of what happened in their own account. Administrators see every technical line of their account plus the **Server log (all accounts)**. See [The activity log](#the-activity-log) |
 | **Trade** | Place orders by hand, with live buying power, your positions and open orders |
 | **Robinhood** *or* **Groww** | Your broker connection and its live read-only data. The page follows your country |
 | **Settings** | Your account (name, password, sign out), country and broker, dry run, pause, safety limits, trading account, webhook secret. Administrators also see the server options |
@@ -693,14 +693,14 @@ ProfitBridge is multi-user. Each person creates an account with an email and a p
 | Sign up | Anyone who can open the app can create an account (the administrator can turn this off on the **Users** page) |
 | After signing in | **Where do you trade** until a country is chosen, then **connect your broker** until one is connected (or skipped) — **this is the next step on the live server** |
 | Connect, India | Paste a Groww credential on the Groww page. Nothing leaves this server except calls to Groww |
-| Connect, United States | Click **Connect Robinhood**, sign in on Robinhood's own page, approve. Robinhood then sends the browser to `http://127.0.0.1:8765/callback?code=...`. On the same machine the app catches it and continues by itself. From any other computer (always the case with profitbridge.ai) that page says it can't be reached: copy its whole address and press **Paste & finish** on the Connect page (or paste it into the box, which finishes by itself) |
+| Connect, United States | Click **Connect Robinhood**, sign in on Robinhood's own page, approve. Robinhood then sends the browser to `http://127.0.0.1:8765/callback?code=...` (the only return address it accepts). On the same machine the app catches it by itself. From the live site that page says "This site can't be reached": copy its address and come back to the ProfitBridge tab, which reads it from the clipboard and connects. Pressing Ctrl+V on the page or **Finish connecting** does the same. There is no text box to fill in. Be quick: the code expires within about a minute |
 | Sign out | The button next to your name at the bottom of the sidebar |
 
 The **administrator** additionally sees the **Users** page (who has an account, broker connected or not, turn an account off, make someone an administrator, allow or stop new accounts) and the server settings (public address, tunnel, port). An administrator cannot see other people's portfolios, orders or secrets.
 
 One Robinhood sign-in runs at a time, because Robinhood sends every sign-in back to the same local port. A second person who clicks Connect during those seconds is asked to try again in a minute. Groww has no such limit, because nothing is redirected.
 
-**Using it from other computers.** This is already configured: `DASHBOARD_REMOTE=true` is set in the live `.env`, and everything is served over `https://profitbridge.ai`. Robinhood only returns this kind of app to `127.0.0.1` — sending it to `https://profitbridge.ai/oauth/robinhood/callback` was tried on 2026-12-03 and Robinhood answered with its own `robinhood.com/oauth/error` page. So when connecting from the live site, the browser ends on a `127.0.0.1` page that doesn't load: copy that address and press **Paste & finish** on the Connect page. The `/oauth/robinhood/callback` route is still in the app, switched off; setting `OAUTH_REDIRECT_URI=https://profitbridge.ai/oauth/robinhood/callback` turns it on if Robinhood ever allows it. Whether Robinhood accepts many people connecting through one hosted app is Robinhood's decision; read their Agentic Trading terms before offering this to others.
+**Using it from other computers.** This is already configured: `DASHBOARD_REMOTE=true` is set in the live `.env`, and everything is served over `https://profitbridge.ai`. Robinhood only returns this kind of app to `127.0.0.1`: sending it to `https://profitbridge.ai/oauth/robinhood/callback` was tried on 2026-12-03 and Robinhood answered with its own `robinhood.com/oauth/error` page. That is Robinhood's rule, not something ProfitBridge can change, so the copy step stays. A code that took 43 seconds to come back worked; one that took longer was refused as `invalid_grant`. The `/oauth/robinhood/callback` route is still in the app, switched off; setting `OAUTH_REDIRECT_URI=https://profitbridge.ai/oauth/robinhood/callback` turns it on if Robinhood ever allows it (worth asking Robinhood to allow-list the domain). Whether Robinhood accepts many people connecting through one hosted app is Robinhood's decision; read their Agentic Trading terms before offering this to others.
 
 ## Connecting TradingView
 
@@ -777,7 +777,7 @@ Every log line goes to three places at once:
 |---|---|---|
 | `storage/logs/bridge.log` | Everything, as text | Rotated at 5 MB, 5 old files kept |
 | `journalctl -u profitbridge -f` | Everything, as it happens, from the systemd service | Standard systemd journal retention |
-| The **Logs** page, per account | Everything ProfitBridge itself writes, plus warnings and errors from libraries | In that account's database, never deleted automatically |
+| The **Logs** page (administrators) / **Activity** page (members), per account | Administrators: everything ProfitBridge writes plus library warnings and errors. Members: their own account's activity in plain words | In that account's database, never deleted automatically |
 
 ProfitBridge writes under four names — `bridge` (the engine), `dashboard` (the web layer), `groww` and `rh_client` (the brokers) — and all four reach the Logs page. Anything else, such as a noisy HTTP library, only reaches it as a warning or an error, so the page cannot be flooded.
 
@@ -787,7 +787,7 @@ ProfitBridge writes under four names — `bridge` (the engine), `dashboard` (the
 
 Secrets are never logged: webhook secrets, API secrets, TOTP secrets and tokens are masked or left out entirely.
 
-The **Logs** page has live updates, free-text search and a download button (`/api/logs/export.txt`).
+**Who sees what.** Members see an **Activity** page: only ProfitBridge's own lines about their account, first line only, with friendly level names (Info, Warning, Problem). Library errors, tracebacks, logger names and sign-in plumbing are left out. Administrators see the full **Logs** page for their own account, and a **Server log (all accounts)** view that reads `storage/logs/bridge.log` (every account, plus start-up and webhook lines) with search and download (`/api/admin/server-log.txt`). Members get `403` on the server log. Both pages have live updates, search and a download button (`/api/logs/export.txt`, which gives members their activity only).
 
 ## Safety and security
 
@@ -944,7 +944,7 @@ therefore work unchanged, whichever broker an account uses.
 | Groww: `trades whole shares only` | India has no fractional shares. Send a whole number in `qty`, or let auto trading work it out |
 | Groww: a signal was skipped as `Market closed` | NSE and BSE run 9:15–15:30 IST, Monday to Friday. Add exchange holidays on the Tickers page |
 | Dashboard says the broker is offline | Open the **Robinhood** or **Groww** page and connect |
-| After approving Robinhood, the browser lands on `http://127.0.0.1:8765/callback?code=...` and it does not load | Expected when the dashboard is on another computer. Copy that whole address and press **Paste & finish** on the Connect page. The code is single-use and short-lived, so paste it within a minute or two |
+| After approving Robinhood, the browser lands on `http://127.0.0.1:8765/callback?code=...` and it does not load | Expected on the live site. Copy that address and go back to the ProfitBridge tab: it connects by itself (allow clipboard access when Chrome asks). Or press Ctrl+V on the page. The code is single-use and expires within about a minute |
 | Robinhood shows "Uh oh! Something's gone wrong" (`robinhood.com/oauth/error`) | Robinhood refused the return address. Make sure `OAUTH_REDIRECT_URI` in `.env` is empty (or `http://127.0.0.1:8765/callback`), restart, and press **Connect Robinhood** again |
 | Forgot a password | There is no email reset yet. An administrator can turn the account off; a new password currently needs a new account. Do not lose the administrator's password |
 | "Unsuccessful HTTP response" on Robinhood's site | Robinhood's page failed. Retry, try a private window, or contact Robinhood |
