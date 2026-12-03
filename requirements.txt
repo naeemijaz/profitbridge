@@ -1,0 +1,5 @@
+mcp==2.3.0
+fastapi==0.165.0
+uvicorn==0.55.0
+python-dotenv==1.2.4
+jsonschema==4.26.0

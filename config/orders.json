@@ -1,0 +1,49 @@
+{
+  "_help": [
+    "Filled in for Robinhood's real tools (place_equity_order, place_option_order).",
+    "Check any tool with:  manage.bat show TOOL_NAME",
+    "Placeholders: {account_number} {symbol} {side} {qty_str} {order_type} {limit_price_str} {stop_price_str} {ref_id}",
+    "              {option_id} {position_effect} plus any extra alert field, e.g. {time_in_force} {market_hours}",
+    "A value that is exactly \"{name}\" is left out when the alert has no value for it.",
+    "{account_number} comes from ROBINHOOD_ACCOUNT_NUMBER in .env, or is found automatically.",
+    "{option_id} is looked up from expiration + strike + option_type when the alert does not send it.",
+    "Keys starting with _ are ignored."
+  ],
+
+  "stock": {
+    "tool": "place_equity_order",
+    "arguments": {
+      "account_number": "{account_number}",
+      "symbol": "{symbol}",
+      "side": "{side}",
+      "type": "{order_type}",
+      "quantity": "{qty_str}",
+      "limit_price": "{limit_price_str}",
+      "stop_price": "{stop_price_str}",
+      "time_in_force": "{time_in_force}",
+      "market_hours": "{market_hours}",
+      "ref_id": "{ref_id}"
+    }
+  },
+
+  "option": {
+    "tool": "place_option_order",
+    "arguments": {
+      "account_number": "{account_number}",
+      "legs": [
+        {
+          "option_id": "{option_id}",
+          "side": "{side}",
+          "position_effect": "{position_effect}"
+        }
+      ],
+      "type": "{order_type}",
+      "quantity": "{qty_str}",
+      "price": "{limit_price_str}",
+      "stop_price": "{stop_price_str}",
+      "time_in_force": "{time_in_force}",
+      "market_hours": "{market_hours}",
+      "ref_id": "{ref_id}"
+    }
+  }
+}

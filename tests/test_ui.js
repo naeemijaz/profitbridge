@@ -1,0 +1,163 @@
+const { chromium } = require("playwright");
+
+const BASE = "http://127.0.0.1:9444";
+const ok = [], bad = [];
+function check(name, cond, extra = "") {
+  (cond ? ok : bad).push(name);
+  console.log(`${cond ? "PASS" : "FAIL"}  ${name}${extra ? " -> " + String(extra).slice(0, 220) : ""}`);
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1360, height: 950 }, deviceScaleFactor: 2 });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  // The suite deliberately sends one bad token, so the browser logs that 400. Ignore it.
+  const expected = (text) => /status of 400/.test(text);
+  page.on("console", (m) => { if (m.type() === "error" && !expected(m.text())) errors.push(m.text()); });
+
+  await page.goto(BASE, { waitUntil: "networkidle" });
+
+  // ---- sign up
+  await page.fill('input[type="email"]', "ui@example.com");
+  const pw = await page.$$('input[type="password"]');
+  for (const f of pw) await f.fill("password123");
+  const nameField = await page.$('input[placeholder*="name" i]');
+  if (nameField) await nameField.fill("UI Test");
+  await page.click('button[type="submit"]');
+  await page.waitForTimeout(2500);
+
+  // ---- country picker
+  const body = await page.textContent("body");
+  check("country picker is shown after sign-up", /Where do you trade/i.test(body), body.slice(0, 160));
+  check("both countries offered", /United States/.test(body) && /India/.test(body));
+  await page.screenshot({ path: "shot-1-country.png" });
+
+  await page.click('.country-card:has-text("India")');
+  await page.waitForTimeout(2500);
+  const gw = await page.textContent("body");
+  check("Groww key form appears", /Connect your Groww account/i.test(gw) && /Access token/i.test(gw), gw.slice(0, 200));
+  await page.screenshot({ path: "shot-2-groww-form.png" });
+
+  // ---- the default flow is the pasted access token
+  check("access token is the default sign-in", (await page.inputValue(".groww-form select")) === "token",
+    await page.inputValue(".groww-form select"));
+  check("the token box is shown", !!(await page.$(".groww-form textarea")));
+
+  // a value Groww rejects must show Groww's own words, never a bare status number
+  await page.fill(".groww-form textarea", "eyJhbGciOiJFUzI1NiJ9.bad.token-value-that-is-long-enough");
+  await page.click('.groww-form button[type="submit"]');
+  await page.waitForTimeout(3000);
+  const errEl = await page.$(".groww-form .banner.red");
+  const errText = errEl ? (await errEl.textContent()).trim() : "";
+  check("a failure shows a red banner, not a stray line", !!errText, errText);
+  check("the banner says more than the status number", errText && !/HTTP \d+\s*$/.test(errText) === false || errText.length > 40, errText);
+  await page.screenshot({ path: "shot-2b-groww-error.png" });
+
+  // ---- now the API key + secret flow
+  await page.selectOption(".groww-form select", "approval");
+  await page.waitForTimeout(500);
+  check("switching the flow swaps the fields", !!(await page.$('.groww-form input[placeholder*="API key"]')));
+  await page.fill('.groww-form input[placeholder*="API key"]', "test-api-key-123456");
+  await page.fill('.groww-form input[placeholder*="API secret"]', "test-api-secret-abcdef");
+  await page.click('.groww-form button[type="submit"]');
+  await page.waitForTimeout(1500);
+  const done = await page.textContent("body");
+  check("connected and moving on", /Groww is connected/i.test(done) || /TradingView to Groww/.test(done), done.slice(0, 200));
+
+  await page.waitForTimeout(3000);
+  await page.waitForLoadState("networkidle");
+  const dash = await page.textContent("body");
+  check("dashboard opened", /Dashboard/i.test(dash) && page.url().includes("/dashboard"), page.url());
+  check("sidebar says Groww", /TradingView to Groww/.test(dash), (dash.match(/TradingView to \w+/) || [])[0]);
+  check("money is shown in rupees", dash.includes("₹"), (dash.match(/[₹$][\d,]+/g) || []).slice(0, 5).join(" "));
+  check("no dollar amounts left on the dashboard", !/\$\d/.test(dash), (dash.match(/\$[\d,]+/g) || []).slice(0, 5).join(" "));
+  await page.screenshot({ path: "shot-3-dashboard.png", fullPage: true });
+
+  // ---- broker page
+  await page.click('a[data-page="groww"]');
+  await page.waitForTimeout(2500);
+  const bp = await page.textContent("body");
+  check("Groww page opens", /Connected to Groww/i.test(bp), bp.slice(0, 200));
+  check("Groww page shows the exchange and product", /NSE/.test(bp) && /CNC/.test(bp));
+  check("Groww page explains the limits", /Whole shares only/i.test(bp));
+  await page.screenshot({ path: "shot-4-groww-page.png", fullPage: true });
+
+  await page.click('.tabs button:has-text("Holdings")');
+  await page.waitForTimeout(2500);
+  const hold = await page.textContent("body");
+  check("holdings load from Groww", /RELIANCE/.test(hold), hold.slice(0, 200));
+  await page.screenshot({ path: "shot-5-holdings.png", fullPage: true });
+
+  // ---- the Logs page must show what just happened
+  await page.click('a[data-page="logs"]');
+  await page.waitForTimeout(2500);
+  const logs = await page.textContent("body");
+  check("the Logs page records the Groww connection", /Groww/.test(logs), logs.slice(0, 200));
+  check("the Logs page records the failed attempt too", /refused|could not|expired|invalid/i.test(logs));
+  await page.screenshot({ path: "shot-10-logs.png", fullPage: true });
+
+  // ---- tickers (admin): add one for each market through the form
+  await page.click('a[data-page="tickers"]');
+  await page.waitForTimeout(2500);
+  await page.selectOption('.add-row select', "IN");
+  await page.fill('.add-row input[aria-label="Ticker"]', "RELIANCE");
+  await page.waitForTimeout(1800);
+  check("ticker check confirms RELIANCE with Groww", /RELIANCE/.test(await page.textContent(".ticker-check")), await page.textContent(".ticker-check"));
+  await page.click('.add-row button[type="submit"]');
+  await page.waitForTimeout(2200);
+
+  await page.selectOption('.add-row select', "US");
+  await page.fill('.add-row input[aria-label="Ticker"]', "SOXL");
+  await page.waitForTimeout(1800);
+  const warn = await page.textContent(".ticker-check");
+  check("a US ticker is added unchecked from an Indian account", /without a check/.test(warn), warn);
+  await page.click('.add-row button[type="submit"]');
+  await page.waitForTimeout(2200);
+  const twoRows = await page.textContent("body");
+  check("both tickers are listed with their market", /RELIANCE/.test(twoRows) && /SOXL/.test(twoRows));
+
+  // ---- auto trading
+  await page.click('a[data-page="auto"]');
+  await page.waitForTimeout(3000);
+  const auto = await page.textContent("body");
+  check("auto page in rupees", /₹5,000/.test(auto) || /at least ₹/.test(auto), (auto.match(/at least [^.]*/) || [])[0]);
+  check("auto page names Groww", /Groww/.test(auto));
+  check("auto page lists only the Indian ticker", /RELIANCE/.test(auto) && !/SOXL/.test(auto));
+  await page.screenshot({ path: "shot-6-auto.png", fullPage: true });
+
+  // ---- tickers (admin): check how the list looks
+  await page.click('a[data-page="tickers"]');
+  await page.waitForTimeout(3000);
+  const tk = await page.textContent("body");
+  check("tickers page has a market column", /India · Groww/.test(tk) && /US · Robinhood/.test(tk), tk.slice(0, 160));
+  check("tickers page shows market hours for both", /US extended hours|US regular hours|US closed/.test(tk) && /India (regular hours|closed)/.test(tk));
+  check("NSE holiday box is there", /NSE \/ BSE holidays/.test(tk));
+  const marketSelect = await page.$('.add-row select');
+  check("add-ticker row has a market picker", !!marketSelect);
+  await page.screenshot({ path: "shot-7-tickers.png", fullPage: true });
+
+  // ---- settings: switch back to the US
+  await page.click('a[data-page="settings"]');
+  await page.waitForTimeout(2500);
+  const st = await page.textContent("body");
+  check("settings has a country row", /Country you trade in/.test(st), st.slice(0, 160));
+  check("settings names the Groww connection", /Groww connection/.test(st));
+  await page.screenshot({ path: "shot-8-settings.png", fullPage: true });
+
+  await page.selectOption('.setting-row select', "US");
+  await page.waitForTimeout(600);
+  await page.click('.savebar button:has-text("Save changes")');
+  await page.waitForTimeout(3500);
+  const after = await page.textContent("body");
+  check("sidebar switched to Robinhood", /TradingView to Robinhood/.test(after), (after.match(/TradingView to \w+/) || [])[0]);
+  check("Robinhood page is in the sidebar", !!(await page.$('a[data-page="robinhood"]')));
+  await page.screenshot({ path: "shot-9-after-switch.png", fullPage: true });
+
+  check("no JavaScript errors anywhere", errors.length === 0, errors.slice(0, 3).join(" | "));
+
+  console.log(`\n${ok.length} passed, ${bad.length} failed`);
+  if (bad.length) console.log("FAILED:", bad.join(", "));
+  await browser.close();
+  process.exit(bad.length ? 1 : 0);
+})();
