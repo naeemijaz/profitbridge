@@ -770,18 +770,21 @@
   // address up from the clipboard (on returning to the tab, on Ctrl+V anywhere, or on the button)
   // and finishes. There is no text box to fill in.
   const IS_LOCAL = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-  const RH_RETURN_RE = /127\.0\.0\.1:\d+\/callback\?.*(code|error)=/;
+  // Robinhood's return address in any form: on 127.0.0.1 / localhost, or with this site's name put in its place.
+  const RH_RETURN_RE = /\/callback\?.*(code|error)=/;
 
   function clipboardFinish(onState) {
     let busy = false;
     let tried = "";
-    const btn = h("button", { class: "btn primary", type: "button" }, icon("check"), "Finish connecting");
-    const box = h("div", { class: "rh-finish" },
+    const btn = h("button", { class: "btn primary", type: "submit" }, icon("check"), "Finish connecting");
+    const input = h("input", { class: "input", placeholder: "Paste the address here: http://127.0.0.1:8765/callback?code=…", autocomplete: "off", spellcheck: "false", "aria-label": "Address of the page Robinhood ended on" });
+    const box = h("form", { class: "rh-finish", onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) use(input.value, true); else fromClipboard(true); } },
       h("div", { class: "rh-finish-text" },
         h("b", null, "Last step. "),
         "After you approve, Robinhood ends on a page that says ", h("i", null, "This site can't be reached"),
-        ". That is normal for Robinhood's agent sign-in. Copy that page's address (click the address bar, press Ctrl+C) and come back to this tab: it connects by itself."),
-      h("div", { class: "rh-finish-row" }, btn, h("span", { class: "small muted" }, "or press Ctrl+V on this page")));
+        ". That is normal for Robinhood's agent sign-in. Copy that page's address (click the address bar, press Ctrl+C) and paste it here."),
+      h("div", { class: "rh-finish-row" }, input, btn),
+      h("div", { class: "small muted" }, "Coming back to this tab with the address copied, or pressing Ctrl+V anywhere on this page, also connects."));
 
     async function finishWith(text) {
       if (busy) return;
@@ -795,22 +798,23 @@
     function use(text, manual) {
       text = (text || "").trim();
       if (!RH_RETURN_RE.test(text)) {
-        if (manual) toast("Copy the address of the Robinhood page that could not be reached first. It starts with http://127.0.0.1:8765/callback.", "error", 8000);
+        if (manual) toast("That is not the address Robinhood ended on. Copy the whole address bar of that page: it starts with http://127.0.0.1:8765/callback?code=", "error", 8000);
         return;
       }
       if (text === tried && !manual) return;
       tried = text;
+      input.value = text;
       finishWith(text);
     }
     async function fromClipboard(manual) {
       if (!document.contains(box)) { stop(); return; }
       if (busy || !navigator.clipboard || !navigator.clipboard.readText) {
-        if (manual && !busy) toast("This browser cannot read the clipboard here. Press Ctrl+V on this page instead.", "error", 8000);
+        if (manual && !busy) { toast("Paste the address into the box first.", "error", 6000); input.focus(); }
         return;
       }
       try { use(await navigator.clipboard.readText(), manual); }
       catch (ex) {
-        if (manual) toast("The browser blocked the clipboard. Press Ctrl+V on this page, or allow Clipboard for this site (icon left of the address bar → Site settings).", "error", 9000);
+        if (manual) { toast("Paste the address into the box first.", "error", 6000); input.focus(); }
       }
     }
     const onFocus = () => fromClipboard(false);
@@ -828,7 +832,6 @@
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     document.addEventListener("paste", onPaste);
-    btn.onclick = () => fromClipboard(true);
     return box;
   }
 

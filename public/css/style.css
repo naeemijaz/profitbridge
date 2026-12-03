@@ -492,7 +492,8 @@ pre.json { margin: 0; padding: 14px 16px; background: var(--surface-2); border: 
 .rh-finish { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px dashed var(--border-strong); border-radius: var(--r); }
 .rh-finish-text { font-size: 13px; color: var(--muted); line-height: 1.55; }
 .rh-finish-text b { color: var(--text-2); }
-.rh-finish-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.rh-finish-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rh-finish-row .input { flex: 1; min-width: 220px; font-family: var(--mono); font-size: 12px; }
 .lv-INFO span { background: color-mix(in srgb, var(--blue) 13%, transparent); color: var(--blue); }
 .lv-WARNING span { background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); }
 .lv-ERROR span, .lv-CRITICAL span { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
