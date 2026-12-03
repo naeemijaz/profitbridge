@@ -229,14 +229,15 @@ async def _login_into(
 
     redirect_uri = redirect_uri or config.OAUTH_LOOPBACK_REDIRECT_URI
     public = redirect_uri != config.OAUTH_LOOPBACK_REDIRECT_URI
-    # Register both addresses on a hosted install, so the command-line login keeps working too.
-    redirect_uris = [redirect_uri] + ([config.OAUTH_LOOPBACK_REDIRECT_URI] if public else [])
+    # Register exactly one return address. (Registering the domain together with 127.0.0.1 was
+    # refused by Robinhood on 2026-12-03; a registration with only the domain is the clean test.)
+    redirect_uris = [redirect_uri]
 
     # Robinhood only sends the browser to an address registered for this client. If the
     # address changed (for example the bridge moved from a PC to profitbridge.ai), register again.
     data = store.read()
     registered = [str(u) for u in ((data.get("client_info") or {}).get("redirect_uris") or [])]
-    stale = redirect_uri not in registered or (not public and any(u != redirect_uri for u in registered))
+    stale = set(registered) != {redirect_uri}
     if data.get("client_info") and stale:
         log.info("Robinhood return address is now %s: registering with Robinhood again", redirect_uri)
         for key in ("client_info", "tokens", "obtained_at"):
