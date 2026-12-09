@@ -24,7 +24,8 @@ profitbridge/
 ├── app/
 │   ├── brokers/             talking to a broker
 │   │   ├── __init__.py        which country uses which broker, currency, minimums
-│   │   ├── robinhood.py       Robinhood: OAuth sign-in, token refresh, MCP session
+│   │   ├── robinhood.py       Robinhood, first way: OAuth sign-in, token refresh, MCP session
+│   │   ├── robinhood_login.py Robinhood, second way: email + password, REST, same tool names
 │   │   └── groww.py           Groww: API key, access token, REST calls, order mapping
 │   │
 │   ├── models/              everything stored
@@ -76,6 +77,8 @@ profitbridge/
 ├── tests/                   nothing here touches the real brokers
 │   ├── run_all.py             runs every suite
 │   ├── mock_groww.py          a stand-in for api.groww.in
+│   ├── mock_robinhood.py      a stand-in for api.robinhood.com
+│   ├── test_robinhood_login.py the email + password connection, engine and dashboard
 │   ├── test_groww_engine.py   token flow, mapping, orders, fills, market hours
 │   ├── test_dashboard_http.py the dashboard API end to end
 │   ├── test_routes_smoke.py   every registered route answers
@@ -109,7 +112,7 @@ through `kernel.attach()`, so there is exactly one place where the two meet.
 | how a buy / sell signal is shared out | `app/services/signals.py` |
 | how an order is actually sent | `app/services/engine.py` |
 | anything Groww specific | `app/brokers/groww.py` |
-| anything Robinhood specific | `app/brokers/robinhood.py` |
+| anything Robinhood specific | `app/brokers/robinhood.py` (Agentic) or `app/brokers/robinhood_login.py` (email + password) |
 | currency, minimum, market hours per country | `app/brokers/__init__.py` and `app/services/signals.py` |
 | a stored field | `app/models/accounts.py` or `app/models/database.py` |
 | a setting | `config/__init__.py` and `.env.example` |

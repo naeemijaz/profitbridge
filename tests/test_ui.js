@@ -154,6 +154,61 @@ function check(name, cond, extra = "") {
   check("Robinhood page is in the sidebar", !!(await page.$('a[data-page="robinhood"]')));
   await page.screenshot({ path: "shot-9-after-switch.png", fullPage: true });
 
+  // ---- Robinhood, the second way: email and password, right on the Robinhood page
+  await page.click('a[data-page="robinhood"]');
+  await page.waitForTimeout(2500);
+  const rh0 = await page.textContent("body");
+  check("the Robinhood page offers both ways to connect", /Connect Robinhood/.test(rh0) && /Use email and password/.test(rh0) && /Two ways to connect/.test(rh0), rh0.slice(0, 200));
+  await page.click('button:has-text("Use email and password")');
+  await page.waitForTimeout(400);
+  check("the sign-in form opens on the page", !!(await page.$('.rh-signin input[name="rh-email"]')) && !!(await page.$('.rh-signin input[name="rh-password"]')));
+  check("the form says the password is not stored", /does not store it/.test(await page.textContent(".rh-signin")));
+  await page.screenshot({ path: "shot-11-robinhood-signin.png", fullPage: true });
+
+  await page.fill('.rh-signin input[name="rh-email"]', "sms@example.com");
+  await page.fill('.rh-signin input[name="rh-password"]', "not-the-password");
+  await page.click('.rh-signin button[type="submit"]');
+  await page.waitForTimeout(2000);
+  const wrong = await page.textContent(".rh-signin");
+  check("a wrong password shows Robinhood's answer in a banner", /did not accept that email and password/.test(wrong), wrong.slice(0, 200));
+  check("the email is kept, the password box is empty again", (await page.inputValue('.rh-signin input[name="rh-email"]')) === "sms@example.com"
+    && (await page.inputValue('.rh-signin input[name="rh-password"]')) === "");
+
+  await page.fill('.rh-signin input[name="rh-password"]', "correct-horse-battery");
+  await page.click('.rh-signin button[type="submit"]');
+  await page.waitForTimeout(2500);
+  const codeStep = await page.textContent(".rh-signin");
+  check("Robinhood's text-message code is asked for", /Code from the text message/.test(codeStep), codeStep.slice(0, 200));
+  await page.screenshot({ path: "shot-12-robinhood-code.png", fullPage: true });
+  await page.fill('.rh-signin input[autocomplete="one-time-code"]', "000000");
+  await page.click('.rh-signin button[type="submit"]');
+  await page.waitForTimeout(2500);
+  const again = await page.textContent(".rh-signin");
+  check("a wrong code asks again and says how many tries are left", /not accepted/.test(again) && /2 tries left/.test(again), again.slice(0, 200));
+  await page.fill('.rh-signin input[autocomplete="one-time-code"]', "654321");
+  await page.click('.rh-signin button[type="submit"]');
+  await page.waitForTimeout(4000);
+  const rh1 = await page.textContent("body");
+  check("connected with email and password", /Connected to Robinhood/.test(rh1) && /Email and password \(sm•••@example\.com\)/.test(rh1), rh1.slice(0, 300));
+  check("the card offers to switch back to the Agentic way", /Switch to Robinhood Agentic/.test(rh1));
+  const hiddenTabs = await page.$$eval(".tabs button", (els) => els.filter((b) => b.hidden).map((b) => b.dataset.tab));
+  check("the three Agentic-only tabs are hidden", hiddenTabs.sort().join(",") === "approvals,realized_pnl,trade_history", hiddenTabs.join(","));
+  await page.screenshot({ path: "shot-13-robinhood-connected.png", fullPage: true });
+
+  await page.click('.tabs button:has-text("Stock positions")');
+  await page.waitForTimeout(2500);
+  check("positions load over the new connection", /MARA/.test(await page.textContent("body")));
+  await page.click('a[data-page="dashboard"]');
+  await page.waitForTimeout(4000);
+  const usDash = await page.textContent("body");
+  check("the dashboard shows the Robinhood account in dollars", /\$41,5\d\d/.test(usDash) || /\$25,000/.test(usDash), (usDash.match(/\$[\d,.]+/g) || []).slice(0, 6).join(" "));
+  check("the top bar says the broker is connected", !/Robinhood offline|Connect Robinhood/.test(usDash));
+  await page.screenshot({ path: "shot-14-dashboard-us.png", fullPage: true });
+  await page.click('a[data-page="trade"]');
+  await page.waitForTimeout(4000);
+  const desk = await page.textContent("body");
+  check("the trade desk opens without an error banner", /Buying power/i.test(desk) && !/returned an error|not available with/i.test(desk), desk.slice(0, 300));
+
   check("no JavaScript errors anywhere", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(`\n${ok.length} passed, ${bad.length} failed`);

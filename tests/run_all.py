@@ -3,9 +3,9 @@ Run every test.
 
     python tests/run_all.py          (or run_tests.bat on Windows)
 
-It starts a stand-in Groww server on port 9123 so nothing touches the real
-api.groww.in, runs the four Python suites, and then the browser suite if Node and
-Playwright are installed. Each suite uses its own port and wipes storage/ first,
+It starts a stand-in Groww server on port 9123 and a stand-in Robinhood server on
+port 9124, so nothing touches the real api.groww.in or api.robinhood.com, runs the
+five Python suites, and then the browser suite if Node and Playwright are installed. Each suite uses its own port and wipes storage/ first,
 so your real data is never involved.
 """
 from __future__ import annotations
@@ -25,22 +25,51 @@ SUITES = [
     ("Dashboard API", "test_dashboard_http.py"),
     ("Every route answers", "test_routes_smoke.py"),
     ("Robinhood (US) unchanged", "test_us_regression.py"),
+    ("Robinhood email + password", "test_robinhood_login.py"),
 ]
 
+MOCKS = (("mock_groww:app", 9123, "/debug/orders", "Groww"), ("mock_robinhood:app", 9124, "/debug/state", "Robinhood"))
 
-def mock_server() -> subprocess.Popen:
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "mock_groww:app", "--host", "127.0.0.1",
-                             "--port", "9123", "--log-level", "warning"], cwd=TESTS)
+
+class Mocks:
+    """Both stand-in brokers, started fresh for every suite."""
+
+    def __init__(self, procs: list[subprocess.Popen]):
+        self.procs = procs
+
+    def terminate(self) -> None:
+        for proc in self.procs:
+            proc.terminate()
+
+    def wait(self, timeout: float = 10) -> None:
+        for proc in self.procs:
+            proc.wait(timeout=timeout)
+
+    def kill(self) -> None:
+        for proc in self.procs:
+            proc.kill()
+
+
+def mock_server() -> Mocks:
     import httpx2
 
-    for _ in range(60):
-        try:
-            if httpx2.get("http://127.0.0.1:9123/debug/orders", timeout=2).status_code == 200:
-                return proc
-        except Exception:
-            pass
-        time.sleep(0.5)
-    raise SystemExit("the stand-in Groww server did not start")
+    procs = []
+    for target, port, probe, label in MOCKS:
+        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", target, "--host", "127.0.0.1",
+                                 "--port", str(port), "--log-level", "warning"], cwd=TESTS)
+        procs.append(proc)
+        for _ in range(60):
+            try:
+                if httpx2.get(f"http://127.0.0.1:{port}{probe}", timeout=2).status_code == 200:
+                    break
+            except Exception:
+                pass
+            time.sleep(0.5)
+        else:
+            for started in procs:
+                started.terminate()
+            raise SystemExit(f"the stand-in {label} server did not start")
+    return Mocks(procs)
 
 
 def main() -> int:
@@ -64,7 +93,8 @@ def main() -> int:
         shutil.rmtree(ROOT / "storage/data", ignore_errors=True)
         (ROOT / "storage/data").mkdir(parents=True, exist_ok=True)
         mock = mock_server()
-        env = {**os.environ, "GROWW_API_BASE": "http://127.0.0.1:9123", "OPEN_DASHBOARD": "false"}
+        env = {**os.environ, "GROWW_API_BASE": "http://127.0.0.1:9123", "ROBINHOOD_API_BASE": "http://127.0.0.1:9124",
+               "OPEN_DASHBOARD": "false"}
         server = subprocess.Popen([sys.executable, "-m", "uvicorn", "bootstrap.application:app", "--host",
                                    "127.0.0.1", "--port", "9444", "--log-level", "warning"], env=env)
         time.sleep(7)

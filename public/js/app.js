@@ -842,6 +842,140 @@
   // (the bridge catches the return itself), nor if Robinhood ever returns to the domain.
   const rhNeedsCopy = (ls) => !(ls && ls.public_redirect) && !IS_LOCAL;
 
+  // ---------------------------------------------------------------- Robinhood, second way: email and password
+  // One step and no return address, so it also works from the hosted site. The password goes
+  // to the bridge once, is used for that sign-in and is not stored. Robinhood may then ask the
+  // person to approve in its app, or for a code (text message, email, authenticator app); the
+  // bridge reports what it is waiting for in /api/robinhood/status under "signin".
+  const RH_CODE_TEXT = {
+    sms: ["Code from the text message", "Robinhood sent a code by text message to your phone."],
+    email: ["Code from the email", "Robinhood sent a code to your email address."],
+    app: ["Code from your authenticator app", "Open your authenticator app and type the current Robinhood code."],
+  };
+
+  function rhSignInForm(onDone, opts = {}) {
+    let polling = false, remembered = "";
+    const box = h("div", { class: "rh-signin" });
+    const live = () => document.contains(box);
+
+    function showForm(error) {
+      const email = h("input", { class: "input", type: "email", name: "rh-email", value: remembered, placeholder: "Your Robinhood email", autocomplete: "off", spellcheck: "false", required: true, "aria-label": "Robinhood email" });
+      const password = h("input", { class: "input", type: "password", name: "rh-password", placeholder: "Your Robinhood password", autocomplete: "off", required: true, "aria-label": "Robinhood password" });
+      const showBtn = h("button", { type: "button", class: "btn sm ghost icon in-input", "aria-label": "Show password", title: "Show password", onclick: () => {
+        password.type = password.type === "password" ? "text" : "password";
+      } }, icon("eye"));
+      const btn = h("button", { class: "btn primary block", type: "submit" }, icon("key"), "Sign in to Robinhood");
+      put(clear(box),
+        error ? h("div", { class: "banner red" }, icon("x"), h("div", { class: "grow text" }, h("b", null, "That did not work. "), error)) : null,
+        h("form", { class: "rh-signin-form", autocomplete: "off", onsubmit: async (e) => {
+          e.preventDefault();
+          const body = { username: email.value.trim(), password: password.value };
+          if (!body.username || !body.password) return;
+          remembered = body.username;
+          btn.disabled = true; email.disabled = true; password.disabled = true;
+          put(clear(btn), h("span", { class: "spinner" }), "Signing in to Robinhood…");
+          try {
+            const st = await api("/api/robinhood/signin", { method: "POST", body });
+            password.value = "";
+            onState(st);
+          } catch (ex) { password.value = ""; if (live()) showForm(ex.message); }
+        } },
+          h("div", { class: "field" }, h("label", { class: "label" }, "Robinhood email"), email),
+          h("div", { class: "field" }, h("label", { class: "label" }, "Robinhood password"), h("div", { class: "input-wrap" }, password, showBtn)),
+          btn),
+        h("p", { class: "small muted" }, "Your password is sent to Robinhood for this one sign-in. ProfitBridge does not store it and does not write it to any log. Robinhood may ask you to approve on your phone, or for a code."));
+      if (opts.focus !== false) setTimeout(() => { if (live()) (remembered ? password : email).focus(); }, 30);
+    }
+
+    const cancelBtn = () => h("button", { class: "btn ghost", type: "button", onclick: async () => {
+      await api("/api/robinhood/signin/cancel", { method: "POST" }).catch(() => {});
+      if (live()) showForm();
+    } }, "Cancel");
+
+    function showWorking(st) {
+      put(clear(box), h("div", { class: "connect-wait" }, h("span", { class: "spinner" }), h("b", null, st.message || "Signing in to Robinhood…")),
+        h("div", { class: "btn-row" }, cancelBtn()));
+    }
+
+    function showApprove() {
+      put(clear(box),
+        h("div", { class: "connect-wait" }, h("span", { class: "spinner" }), h("b", null, "Waiting for you to approve in the Robinhood app…")),
+        h("ol", { class: "steps" },
+          h("li", null, "Open the ", h("b", null, "Robinhood app"), " on your phone."),
+          h("li", null, "Robinhood asks whether this sign-in is you. Tap ", h("b", null, "Yes, it's me"), "."),
+          h("li", null, "Come back here. This page continues by itself.")),
+        h("div", { class: "btn-row" }, cancelBtn()));
+    }
+
+    function showCode(st) {
+      const need = st.need || {};
+      const [label, hint] = RH_CODE_TEXT[need.via] || ["Code from Robinhood", "Robinhood asked for a verification code."];
+      const code = h("input", { class: "input mono-input", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "12", placeholder: "123456", required: true, "aria-label": label });
+      const btn = h("button", { class: "btn primary", type: "submit" }, icon("check"), "Continue");
+      put(clear(box),
+        need.problem ? h("div", { class: "banner red" }, icon("x"), h("div", { class: "grow text" }, need.problem,
+          need.attempts_left !== null && need.attempts_left !== undefined ? ` ${need.attempts_left} ${Number(need.attempts_left) === 1 ? "try" : "tries"} left.` : "")) : null,
+        h("form", { class: "rh-signin-form", autocomplete: "off", onsubmit: async (e) => {
+          e.preventDefault();
+          if (!code.value.trim()) return;
+          btn.disabled = true; code.disabled = true;
+          put(clear(btn), h("span", { class: "spinner" }), "Checking…");
+          try { onState(await api("/api/robinhood/signin/code", { method: "POST", body: { code: code.value.trim() } })); }
+          catch (ex) { if (live()) { toast(ex.message, "error", 7000); btn.disabled = false; code.disabled = false; put(clear(btn), icon("check"), "Continue"); } }
+        } },
+          h("div", { class: "field" }, h("label", { class: "label" }, label), code, h("p", { class: "small muted", style: { margin: "6px 0 0" } }, hint)),
+          h("div", { class: "btn-row" }, btn, cancelBtn())));
+      setTimeout(() => { if (live()) code.focus(); }, 30);
+    }
+
+    const RUNNING = ["working", "approve", "code"];
+
+    // Draw what the bridge says it is doing. Returns true while the sign-in is still running.
+    function render(st) {
+      if (st.state === "done") { put(clear(box), h("div", { class: "connect-done" }, h("span", { class: "feed-icon tone-green" }, icon("check")), h("b", null, "Robinhood is connected"))); if (onDone) onDone(st); return false; }
+      if (st.state === "error") { showForm(st.error || "The sign-in did not finish. Try again."); return false; }
+      if (st.state === "code") { showCode(st); return true; }
+      if (st.state === "approve") { showApprove(); return true; }
+      if (st.state === "working") { showWorking(st); return true; }
+      showForm();
+      return false;
+    }
+
+    function onState(st) {
+      if (!live() || !st) return;
+      if (render(st)) poll();
+    }
+
+    // The bridge moves on by itself (an approval, a finished verification): follow it.
+    async function poll() {
+      if (polling) return;
+      polling = true;
+      let shown = "";
+      while (live()) {
+        await sleep(1500);
+        if (!live()) break;
+        let st;
+        try { st = (await api("/api/robinhood/status")).signin; } catch (e) { continue; }
+        if (!st || !live()) break;
+        const key = `${st.state}|${st.step}|${st.need ? st.need.problem : ""}`;
+        if (RUNNING.includes(st.state)) {
+          // redraw only when something changed, and never under somebody typing a code
+          if (key !== shown && !(st.state === "code" && box.querySelector("input"))) render(st);
+          shown = key;
+          continue;
+        }
+        polling = false;
+        render(st);
+        return;
+      }
+      polling = false;
+    }
+
+    if (opts.initial && RUNNING.includes(opts.initial.state)) setTimeout(() => onState(opts.initial), 0);
+    else showForm();
+    return box;
+  }
+
   // ---------------------------------------------------------------- Groww: API key form
   // Groww gives an access token for an API key plus either the API secret (approved once a day
   // on the Groww Cloud API keys page) or a TOTP code from an authenticator app.
@@ -1006,7 +1140,23 @@
           h("li", null, icon("activity"), h("span", null, h("b", null, "Your portfolio appears here."), " Value, profit, holdings and closed trades, updated live.")),
           h("li", null, icon("bolt"), h("span", null, h("b", null, "Orders start in dry run."), " Nothing is traded by alerts until you turn that off yourself."))),
         btn,
+        state.session.robinhood_login_enabled === false ? null : h("div", { class: "rh-or" }, h("span", null, "or")),
+        state.session.robinhood_login_enabled === false ? null
+          : h("button", { class: "btn block", onclick: () => showPassword() }, icon("key"), "Sign in with Robinhood email and password"),
         h("button", { class: "btn ghost block", onclick: showCountry }, "Choose another country"),
+        h("button", { class: "btn ghost block", onclick: skip }, "Skip for now"));
+    }
+
+    // ---- step 2 (United States), the second way: Robinhood email and password
+    function showPassword(initial) {
+      setHeading("Sign in with your Robinhood email", "The quick way: one step, right here. ProfitBridge signs in to Robinhood for you and keeps the connection alive by itself.");
+      put(clear(body),
+        h("ul", { class: "connect-points" },
+          h("li", null, icon("shield"), h("span", null, h("b", null, "Your password is not stored."), " It is used once to sign in. Only Robinhood's session tokens are kept, on this server.")),
+          h("li", null, icon("activity"), h("span", null, h("b", null, "It trades your ordinary Robinhood account."), " Your portfolio, holdings and orders appear here, updated live.")),
+          h("li", null, icon("bolt"), h("span", null, h("b", null, "Orders start in dry run."), " Nothing is traded by alerts until you turn that off yourself."))),
+        rhSignInForm(() => showDone(), { initial }),
+        h("button", { class: "btn ghost block mt-12", onclick: () => showStart() }, "Use Robinhood's own sign-in page instead"),
         h("button", { class: "btn ghost block", onclick: skip }, "Skip for now"));
     }
 
@@ -1079,7 +1229,11 @@
     if (!state.session.country_chosen) { showCountry(); return; }
     showBrokerStep();
     if (!isGroww()) {
-      api("/api/robinhood/status").then((st) => { if (alive && st.login && st.login.state === "waiting") onState(st.login); }).catch(() => {});
+      api("/api/robinhood/status").then((st) => {
+        if (!alive) return;
+        if (st.signin && ["working", "approve", "code"].includes(st.signin.state)) showPassword(st.signin);   // a sign-in is under way
+        else if (st.login && st.login.state === "waiting") onState(st.login);
+      }).catch(() => {});
     }
   }
 
@@ -2061,6 +2215,14 @@
     const refreshBtn = h("button", { class: "btn sm", onclick: () => show(state.rhTab) }, icon("refresh"), "Refresh");
     top.appendChild(refreshBtn);
 
+    // Three lists exist only on Robinhood's Agentic server. With the email and password
+    // connection their tabs are hidden instead of showing an error.
+    const AGENTIC_ONLY = ["approvals", "realized_pnl", "trade_history"];
+    state.onRhMethod = (method) => {
+      for (const b of tabBar.children) b.hidden = method === "login" && AGENTIC_ONLY.includes(b.dataset.tab);
+      if (method === "login" && AGENTIC_ONLY.includes(state.rhTab)) state.rhTab = "connection";
+    };
+
     function show(id) {
       state.rhTab = id;
       for (const b of tabBar.children) b.classList.toggle("active", b.dataset.tab === id);
@@ -2073,6 +2235,7 @@
     put(clear(root), 
       h("div", { class: "page-head" }, h("div", null, h("p", null, "Your Robinhood connection and live account data (read-only)."))),
       tabBar, body);
+    try { state.onRhMethod((await api("/api/robinhood/status")).method); } catch (e) { /* all tabs stay */ }
     await show(state.rhTab);
   };
 
@@ -2081,7 +2244,23 @@
     let s;
     try { s = await api("/api/robinhood/status"); } catch (e) { clear(body).appendChild(errorBox(e)); return; }
     const connected = s.logged_in && !s.login_problem;
+    const byLogin = s.method === "login";            // connected with email and password (not the Agentic way)
+    if (state.onRhMethod) state.onRhMethod(s.logged_in ? s.method : "agentic");
     const loginBox = h("div");
+    const signBox = h("div");
+
+    // The second way in: Robinhood email and password, right on this page.
+    function openSignIn(initial) {
+      clear(loginBox);
+      put(clear(signBox), h("div", { class: "result-card mt-16" },
+        h("div", null, h("b", null, s.logged_in ? "Sign in with your Robinhood email and password" : "Connect with your Robinhood email and password"),
+          h("div", { class: "small muted" }, s.logged_in
+            ? "Your current connection keeps working until this sign-in has finished."
+            : "One step, no address to copy. It trades your ordinary Robinhood account.")),
+        rhSignInForm(() => { state.session.robinhood_connected = true; state.session.broker_connected = true; toast("Robinhood is connected"); updateStatus(); showConnection(body); }, { initial }),
+        h("div", null, h("button", { class: "btn ghost sm", onclick: async () => { await api("/api/robinhood/signin/cancel", { method: "POST" }).catch(() => {}); clear(signBox); } }, "Close"))));
+      signBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
 
     function renderLoginBox(ls) {
       clear(loginBox);
@@ -2108,9 +2287,12 @@
 
     async function startLogin(fresh) {
       if (fresh) {
-        const ok = await confirmModal({ title: "Log in again?", text: "You sign in to Robinhood again. Your current login keeps working until the new one is finished.", confirmLabel: "Log in again" });
+        const ok = await confirmModal(byLogin
+          ? { title: "Switch to Robinhood Agentic?", text: "You sign in on Robinhood's own page and approve the agent. Your current connection keeps working until that has finished. Robinhood then lets ProfitBridge trade only the Agentic account.", confirmLabel: "Open Robinhood" }
+          : { title: "Log in again?", text: "You sign in to Robinhood again. Your current login keeps working until the new one is finished.", confirmLabel: "Log in again" });
         if (!ok) return;
       }
+      clear(signBox);
       try {
         const ls = await api("/api/robinhood/login", { method: "POST", body: { fresh } });
         if (ls.state === "done") { toast("Robinhood is connected"); showConnection(body); updateStatus(); return; }
@@ -2144,15 +2326,20 @@
           try { await api("/api/robinhood/refresh", { method: "POST" }); toast("Token refreshed"); showConnection(body); updateStatus(); }
           catch (ex) { toast(ex.message, "error"); showConnection(body); }
         } }, icon("refresh"), "Refresh token"),
-        h("button", { class: "btn", onclick: () => startLogin(true) }, icon("key"), "Log in again"),
+        h("button", { class: "btn", onclick: () => (byLogin ? openSignIn() : startLogin(true)) }, icon("key"), "Log in again"),
+        byLogin ? h("button", { class: "btn", onclick: () => startLogin(true) }, icon("plug"), "Switch to Robinhood Agentic")
+          : s.login_method_enabled ? h("button", { class: "btn", onclick: () => openSignIn() }, icon("key"), "Switch to email and password") : null,
         h("button", { class: "btn ghost", style: { color: "var(--red)" }, onclick: async () => {
-          const ok = await confirmModal({ title: "Disconnect Robinhood?", text: "The saved login is deleted from this PC. To fully remove access, also remove the agent in the Robinhood app.", confirmLabel: "Disconnect", danger: true, typeToConfirm: "DISCONNECT" });
+          const ok = await confirmModal({ title: "Disconnect Robinhood?", text: byLogin
+            ? "The saved login is deleted here and the session is ended at Robinhood. Your Robinhood password is not stored, so there is nothing else to remove."
+            : "The saved login is deleted from this PC. To fully remove access, also remove the agent in the Robinhood app.", confirmLabel: "Disconnect", danger: true, typeToConfirm: "DISCONNECT" });
           if (!ok) return;
           try { await api("/api/robinhood/logout", { method: "POST", body: { confirm: "DISCONNECT" } }); state.session.robinhood_connected = false; try { sessionStorage.setItem("tb-skip-connect", "1"); } catch (e2) { /* fine */ } toast("Disconnected"); updateStatus(); showConnection(body); }
           catch (ex) { toast(ex.message, "error"); }
         } }, icon("logout"), "Disconnect"));
     } else {
-      put(actions, h("button", { class: "btn primary", onclick: () => startLogin(false) }, icon("plug"), "Connect Robinhood"));
+      put(actions, h("button", { class: "btn primary", onclick: () => startLogin(false) }, icon("plug"), "Connect Robinhood"),
+        s.login_method_enabled ? h("button", { class: "btn", onclick: () => openSignIn() }, icon("key"), "Use email and password") : null);
     }
 
     const statusCard = card("Connection", null, h("div", { class: "card-body" },
@@ -2161,20 +2348,25 @@
         h("div", null, h("div", { style: { fontWeight: 650, fontSize: "16px" } }, connected ? "Connected to Robinhood" : "Not connected"),
           h("div", { class: "small muted" }, s.login_problem || (connected ? "Orders can be placed." : "Connect to place orders.")))),
       kv([
+        ["Connected with", s.logged_in ? (byLogin ? `Email and password${s.username ? ` (${s.username})` : ""}` : "Robinhood Agentic Trading (Robinhood's own sign-in page)") : null],
         ["Access token", s.logged_in ? `valid for ${duration(s.token_expires_in)}` : null],
         ["Refreshes by itself", s.logged_in ? (s.has_refresh_token ? "Yes" : "No, log in again when it expires") : null],
         ["Last refresh", s.last_refresh_at ? `${fmtFull(s.last_refresh_at)} (${rel(s.last_refresh_at)})` : null],
         ["Logged in", s.logged_in_at ? fmtFull(s.logged_in_at) : null],
         ["Trading account", s.account ? h("span", { class: "mono" }, s.account) : h("span", { class: "muted" }, "found on first order")],
-        ["Account setting", s.account_pinned ? "Pinned in settings" : "Found automatically"],
+        ["Account setting", s.account_pinned ? "Pinned in settings" : (byLogin ? "Your individual account (choose another in Settings)" : "Found automatically")],
         ["Server", h("span", { class: "mono small" }, s.server_url)],
         ["Saved tools", num(s.tools_saved)],
       ], true),
       h("div", { class: "mt-16" }, actions),
-      loginBox));
+      !s.logged_in && s.login_method_enabled ? h("p", { class: "small muted mt-12" },
+        h("b", null, "Two ways to connect. "), "Connect Robinhood opens Robinhood's own sign-in page (Robinhood Agentic Trading; it trades the Agentic account only). ",
+        "Email and password signs in right here in one step and trades your ordinary account.") : null,
+      loginBox, signBox));
 
     put(clear(body), statusCard);
-    if (s.login && (s.login.state === "waiting" || s.login.state === "starting")) { renderLoginBox(s.login); pollLogin(); }
+    if (s.signin && ["working", "approve", "code"].includes(s.signin.state)) openSignIn(s.signin);
+    else if (s.login && (s.login.state === "waiting" || s.login.state === "starting")) { renderLoginBox(s.login); pollLogin(); }
     else if (s.login && s.login.state === "error") renderLoginBox(s.login);
   }
 

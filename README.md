@@ -4,7 +4,7 @@ ProfitBridge turns TradingView alerts into real broker orders, automatically, in
 
 | You trade in | Broker | How it connects | Money |
 |---|---|---|---|
-| **United States** | Robinhood Agentic Trading | OAuth sign-in, MCP | USD |
+| **United States** | Robinhood | Robinhood Agentic Trading (OAuth sign-in, MCP), **or** Robinhood email + password (REST) | USD |
 | **India** | Groww Trade API | Access token, or API key + secret / TOTP, REST | INR |
 
 TradingView can only send a simple web message (a webhook) when an alert fires. Neither broker speaks that language. ProfitBridge sits between them: it receives the alert, checks it against your safety limits, translates it into an order for *your* broker, and records everything. No AI model is involved at any point.
@@ -403,7 +403,42 @@ Pick **United States** and the **Robinhood** page appears. Press **Connect Robin
 
 Robinhood's server offers 95 tools. ProfitBridge uses `place_equity_order` and `place_option_order` to trade, `review_*` and `cancel_*` on the Trade page, and read-only tools (`get_accounts`, `get_portfolio`, `get_equity_positions`, `get_option_instruments` and others) for lookups and the dashboard.
 
+### Two ways to connect Robinhood
+
+A person has one Robinhood connection at a time and picks how to make it. Both are on the **Robinhood** page and on the first-run connect screen, and you can switch between them at any time (the working connection is kept until the new one has succeeded).
+
+| | **Robinhood Agentic** (the first way) | **Email and password** (the second way) |
+|---|---|---|
+| Button | **Connect Robinhood** | **Use email and password** / **Sign in with Robinhood email and password** |
+| How | OAuth on Robinhood's own page, then Robinhood's MCP server | Robinhood's private REST API, the one its website and the `robin_stocks` library use |
+| Steps on the hosted site | Approve, copy the `127.0.0.1` address, come back | One step on the page. Robinhood may ask you to approve on your phone, or for a code (text message, email, authenticator app) |
+| Password | Never seen by ProfitBridge | Sent to Robinhood for that one sign-in. **Not stored, not logged.** Only Robinhood's tokens are kept |
+| Trades | Only the Agentic account | Your ordinary account. With several accounts the individual one is used; put another account number in **Settings → Trading account** |
+| Order check ("Review") | Robinhood's own preview | ProfitBridge's own: price, buying power, free shares |
+| Realized profit, closed trades | Robinhood's list | Worked out from your own filled orders (as for Groww) |
+| Trade approvals | Supported | Not part of this connection (tabs hidden) |
+| Options | Market / limit / stop | Single-leg **limit** and stop-limit orders |
+| Status | Robinhood's supported agent product | **Not an official API.** Robinhood can change or block it without notice |
+| Code | `app/brokers/robinhood.py` | `app/brokers/robinhood_login.py` |
+
+**How the second way stays connected.** It began as a `robin_stocks` test script and was rebuilt for a site with many people:
+
+- **One login per person.** `robin_stocks` keeps a single login for the whole process and saves it in `~/.tokens`, so on a shared site the last person to sign in would trade for everyone. Here every person has an own HTTP client, token file and device id.
+- **Renewed long before it runs out.** The access token lasts a day. The keep-alive renews it with the refresh token about 6 hours before the end and retries every 5 minutes if Robinhood cannot be reached. Robinhood issues a new refresh token each time; the new pair is written to disk before it is used.
+- **A failed renewal does not end the session.** A network error keeps the current token. Only Robinhood refusing the refresh token (password changed, device removed) asks the person to log in again, and the page says until when the current token still works.
+- **401 heals itself.** A request answered 401 renews once and carries on; twelve requests at once share a single renewal.
+- **Dropped connections reopen.** Reads are retried once on a new connection, and once after a "slow down" (429).
+- **Orders are sent once.** If the session has been idle, one cheap read goes first, so an expired token or a dead connection is repaired *before* the order. An order is repeated only when Robinhood provably did not process it (the connection never opened, or the token was refused). Every order carries a UUID, so a repeat cannot become a second order.
+- **The same device every time**, so Robinhood asks for verification less often. Five sign-in attempts per person per 15 minutes, so a wrong password cannot lock the Robinhood account.
+- **Survives a restart.** The login is read from `robinhood_auth.json` at start-up.
+
+Set `ROBINHOOD_LOGIN_ENABLED=false` in `.env` to remove this way of connecting for everyone.
+
+**Not carried over from the test script:** its trailing-stop sell form. ProfitBridge's order types are market, limit, stop and stop-limit.
+
 ### Which account trades
+
+*This applies to the Agentic connection. With email and password see the table above.*
 
 Robinhood lets an agent **trade exactly one account**: the Agentic (MCP) account created during the first login. All other accounts are **read-only** to the agent, and Robinhood refuses orders for them. This is Robinhood's rule and cannot be changed in ProfitBridge.
 
@@ -430,7 +465,8 @@ Robinhood lets an agent **trade exactly one account**: the Agentic (MCP) account
 | Manual orders (Trade page) | A real stock order was placed and accepted by Robinhood (in earlier local testing, pre-dating this server deployment) |
 | Fill tracking and live page updates | Built and tested against a simulated broker. The order-status reads run against the real server from the first live order on |
 | Accounts (sign up, sign in, connect a broker, separate data per person) | Admin account created and working on the live server. Broker not yet connected. Second-user testing not yet done on this server |
-| Automated tests | 5 suites, run by `run_tests.sh` (Linux) / `run_tests.bat` (Windows). See [Tests](#tests). **Not yet run on the production server** |
+| Robinhood email + password (second way to connect) | Built and tested end to end against a stand-in Robinhood server (122 checks) and in the browser. **Not yet run against the real api.robinhood.com from this code** — the first real sign-in is the real test |
+| Automated tests | 6 suites, run by `run_tests.sh` (Linux) / `run_tests.bat` (Windows). See [Tests](#tests). **Not yet run on the production server** |
 | Live trading by alerts | **Not started.** Dry run is on by default. No broker connected yet, no real order has been sent by an alert |
 | Production server | **Fully provisioned and live**: hardened (`ufw`, key-only SSH), Nginx + SSL (Let's Encrypt) in front, systemd service running, domain resolving correctly |
 | Git / deployment flow | Repo pushed to GitHub, cloned on server. **No CI/CD** — deploying a change means pushing from Windows, then manually `git pull` + restart on the server (see [Pushing updates to GitHub](#pushing-updates-to-github)) |
@@ -695,6 +731,7 @@ ProfitBridge is multi-user. Each person creates an account with an email and a p
 | Sign up | Anyone who can open the app can create an account (the administrator can turn this off on the **Users** page) |
 | After signing in | **Where do you trade** until a country is chosen, then **connect your broker** until one is connected (or skipped) — **this is the next step on the live server** |
 | Connect, India | Paste a Groww credential on the Groww page. Nothing leaves this server except calls to Groww |
+| Connect, United States (second way) | Click **Use email and password**, type your Robinhood email and password, then approve on your phone or type the code Robinhood sends. Nothing to copy. See [Two ways to connect Robinhood](#two-ways-to-connect-robinhood) |
 | Connect, United States | Click **Connect Robinhood**, sign in on Robinhood's own page, approve. Robinhood then sends the browser to `http://127.0.0.1:8765/callback?code=...` (the only return address it accepts). On the same machine the app catches it by itself. From the live site that page says "This site can't be reached": copy its address and come back to the ProfitBridge tab, and paste it into the box (**Finish connecting**). Coming back to the tab with the address copied, or pressing Ctrl+V anywhere on the page, connects too. The same address with `https://profitbridge.ai` in place of `http://127.0.0.1:8765` (so `https://profitbridge.ai/callback?code=...`) also finishes the sign-in when opened in the browser. Be quick: the code expires within about a minute |
 | Sign out | The button next to your name at the bottom of the sidebar |
 
@@ -768,6 +805,9 @@ Personal settings are saved with each account and changed on the Settings page. 
 | `OAUTH_REDIRECT_URI` (S) | empty | empty | Where Robinhood sends the browser after approval. Empty = `http://127.0.0.1:8765/callback`, the only address Robinhood accepts for this app (the domain was refused) |
 | `OAUTH_CLIENT_NAME` (S) | ProfitBridge | **ProfitBridge** | The app name Robinhood shows on its approval page |
 | `ROBINHOOD_MCP_URL`, other `OAUTH_*` | | default | Normally left alone |
+| `ROBINHOOD_LOGIN_ENABLED` (S) | true | default | false removes the email + password way of connecting Robinhood for everyone |
+| `ROBINHOOD_LOGIN_TOKEN_SECONDS` (S) | 86400 | default | How long a new access token of that connection lives. It is renewed about 6 hours before the end |
+| `ROBINHOOD_API_BASE`, `ROBINHOOD_LOGIN_CLIENT_ID`, `ROBINHOOD_API_VERSION` (S) | | default | Normally left alone (the tests point the first at a stand-in server) |
 
 Groww credentials are deliberately **not** in `.env`: every person adds their own on the Groww page, so one install can serve several Groww accounts.
 
@@ -781,7 +821,7 @@ Every log line goes to three places at once:
 | `journalctl -u profitbridge -f` | Everything, as it happens, from the systemd service | Standard systemd journal retention |
 | The **Logs** page (administrators) / **Activity** page (members), per account | Administrators: everything ProfitBridge writes plus library warnings and errors. Members: their own account's activity in plain words | In that account's database, never deleted automatically |
 
-ProfitBridge writes under four names — `bridge` (the engine), `dashboard` (the web layer), `groww` and `rh_client` (the brokers) — and all four reach the Logs page. Anything else, such as a noisy HTTP library, only reaches it as a warning or an error, so the page cannot be flooded.
+ProfitBridge writes under five names — `bridge` (the engine), `dashboard` (the web layer), `groww`, `rh_client` and `rh_login` (the brokers) — and all five reach the Logs page. Anything else, such as a noisy HTTP library, only reaches it as a warning or an error, so the page cannot be flooded.
 
 **What is logged.** Every webhook request and its outcome; every safety check that refused something and why; every order attempt with its arguments and the broker's exact reply; every token fetch, renewal and failure; every connect attempt, including the status code, the broker's own error code and a snippet of its raw reply; every country switch and settings change; and every fill picked up by the order tracker.
 
@@ -823,7 +863,7 @@ Secrets are never logged: webhook secrets, API secrets, TOTP secrets and tokens 
 |---|---|
 | `storage/data/accounts.db` | Accounts, sessions, personal settings, tickers and their market, subscriptions (money, shares, profit per person and ticker), every signal and its result per account |
 | `storage/data/users/<id>/bridge.db` | One database per account: `alerts`, `orders`, `logs`, `portfolio_points`. Nothing is deleted automatically |
-| `storage/data/users/<id>/robinhood_auth.json` | That account's Robinhood login tokens (private) |
+| `storage/data/users/<id>/robinhood_auth.json` | That account's Robinhood login tokens (private). `"method": "login"` inside means it was made with email and password; then it also holds the device id and the masked email, never the password |
 | `storage/data/users/<id>/groww_auth.json` | That account's Groww credential and access token (private) |
 | `storage/data/tools.json` | The tool list last read from Robinhood |
 | `storage/logs/bridge.log` | Text log, rotated at 5 MB |
@@ -842,6 +882,7 @@ On Linux: `./manage.sh` is a shortcut for `.venv/bin/python artisan.py` (create 
 | `manage.sh country US` / `manage.sh country IN` | Choose Robinhood (United States) or Groww (India) for this account |
 | `manage.sh groww --api-key K --api-secret S` | Connect Groww. Use `--totp-secret` instead of `--api-secret` for the TOTP flow, and `--exchange` / `--product` to change NSE / CNC |
 | `manage.sh login` | Robinhood login from the terminal (`--manual` to paste the address, `--no-browser` to only print the link). The Connect page in the app does the same |
+| `manage.sh signin` | Robinhood with email and password from the terminal (asks for the password without showing it, and for any code). Restart the bridge afterwards |
 | `manage.sh status` | Check the login and the connection, and when the token expires |
 | `manage.sh accounts` | Show your accounts and which one the agent can trade |
 | `manage.sh tools` | Read the tool list from your broker |
@@ -879,6 +920,7 @@ It starts a stand-in Groww server on `127.0.0.1:9123` so **nothing ever touches 
 | `tests/test_dashboard_http.py` | The dashboard API end to end: sign up, pick a country, connect, subscribe, trade, export |
 | `tests/test_routes_smoke.py` | Every page and API route the dashboard uses answers without a 404 or a 500, in 80 checks. This is what catches a helper that went missing when a file was split |
 | `tests/test_us_regression.py` | Robinhood behaves exactly as it did before Groww existed |
+| `tests/test_robinhood_login.py` | The email + password connection against a stand-in Robinhood (`tests/mock_robinhood.py`, port 9124): every verification flow, two people at once, orders sent once, expiry, renewal, outage, restart, disconnect, and that the password reaches no file and no log |
 | `tests/test_ui.js` | The real dashboard in a real browser (Playwright): the country picker, the Groww form in all three flows, the sidebar swap, currency formatting |
 
 `tests/mock_groww.py` is the stand-in Groww server; `tests/run_all.py` is what the test runner scripts run. The browser suite is skipped with a note if Node or Playwright is not installed; the four Python suites always run.
@@ -999,6 +1041,7 @@ therefore work unchanged, whichever broker an account uses.
 
 ## Known limits
 
+- The Robinhood **email + password** connection uses Robinhood's private API, which is not documented or supported by Robinhood and may break without notice; using it, and offering it to other people, is subject to Robinhood's terms. It has only been exercised against a stand-in server so far. It also means people type their Robinhood password into this site: keep HTTPS on and the server private.
 - Groww has only been exercised against a stand-in server, not yet against the real `api.groww.in`. The first live connection is the real test.
 - Groww's option (FNO) segment is not wired up, so option alerts from Indian accounts are refused.
 - Groww publishes no realized-profit list, so closed trades and win rate for Indian accounts are worked out from ProfitBridge's own filled orders. Shares bought outside ProfitBridge have no known cost and are left out.

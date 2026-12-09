@@ -23,6 +23,7 @@ from typing import Any
 from app import brokers
 from app.brokers import groww as groww_client
 from app.brokers import robinhood as rh_client
+from app.brokers import robinhood_login as rh_login
 from app.brokers.robinhood import LoginRequired, TokenManager
 from app.models import accounts
 from app.models import database as db
@@ -67,10 +68,15 @@ def is_groww(session) -> bool:
     return isinstance(session, groww_client.GrowwSession)
 
 
+def has_fixed_tools(session) -> bool:
+    """Groww and the Robinhood email + password connection answer a fixed list of tools that
+    lives in their own file. Only Robinhood's Agentic server has a list to fetch."""
+    return callable(getattr(session, "saved_tools", None))
+
+
 async def _fresh_tools(session) -> list[dict[str, Any]]:
-    # Groww's tool list is fixed and lives in groww_client, so there is nothing to fetch.
-    if is_groww(session):
-        return groww_client.TOOLS
+    if has_fixed_tools(session):
+        return session.saved_tools()
     if time.time() - _tools_cache["at"] > TOOLS_CACHE_SECONDS or not _tools_cache["tools"]:
         tools = await rh_client._list_tools(session)
         rh_client.save_tools(tools)
@@ -251,6 +257,8 @@ def _session_source(tokens):
         return own.rh, False
     if isinstance(tokens, groww_client.GrowwTokens):
         return groww_client.GrowwSession(tokens), True
+    if isinstance(tokens, rh_login.LoginTokens):
+        return rh_login.LoginSession(tokens), True
     return rh_client.SharedSession(tokens), True
 
 
@@ -283,7 +291,7 @@ async def execute_signal(signal: orders.Signal, tokens, *, dry_run: bool) -> dic
             tool_info = orders.find_tool(await _fresh_tools(session), tool)
             if not tool_info:
                 entry.update(status="rejected", error=f"{label} has no tool named '{tool}'."
-                                                      + ("" if is_groww(session) else " Run 'manage.bat tools'."))
+                                                      + ("" if has_fixed_tools(session) else " Run 'manage.bat tools'."))
                 return entry
             problems = orders.validate_args(tool_info.get("input_schema"), arguments)
             if problems:
@@ -351,12 +359,21 @@ class Bridge:
         self.ctx = accounts.context_for(user)       # background tasks run as this user
         self.broker = brokers.broker(user.id)
         self.broker_label = brokers.info_for(self.broker)["broker_label"]
+        self.method = ""                            # Robinhood only: "agentic" or "login"
         if self.broker == brokers.GROWW:
             self.tokens = groww_client.GrowwTokens(groww_client.AuthStore(accounts.groww_file(user.id)))
             self.rh = groww_client.GrowwSession(self.tokens)
         else:
-            self.tokens = TokenManager(rh_client.AuthStore(accounts.robinhood_file(user.id)))
-            self.rh = rh_client.SharedSession(self.tokens)
+            # Robinhood has two ways in. Which one this person used is written in the login file.
+            store = rh_client.AuthStore(accounts.robinhood_file(user.id))
+            if rh_login.uses_login(store.read()):
+                self.method = rh_login.METHOD
+                self.tokens = rh_login.LoginTokens(store)
+                self.rh = rh_login.LoginSession(self.tokens)
+            else:
+                self.method = "agentic"
+                self.tokens = TokenManager(store)
+                self.rh = rh_client.SharedSession(self.tokens)
         self.guards = orders.Guards()
         self.queue: asyncio.Queue[Job] = asyncio.Queue(maxsize=100)
         self.last_result: dict[str, Any] | None = None
@@ -508,7 +525,8 @@ class Bridge:
     async def _keep_login_alive(self) -> None:
         """Refresh the access token before it expires so it never goes stale.
 
-        Robinhood: OAuth refresh token. Groww: a new access token from the API key.
+        Robinhood: the refresh token (both ways of connecting). Groww: a new access token from
+        the API key.
         """
         last_warning = 0.0
         while True:

@@ -24,6 +24,7 @@ import config
 from app import brokers
 from app.brokers import groww as groww_client
 from app.brokers import robinhood as rh_client
+from app.brokers import robinhood_login as rh_login
 from app.brokers.robinhood import LoginRequired
 from app.models import accounts
 from app.services import orders
@@ -153,6 +154,7 @@ def _session_info(user: accounts.User | None) -> dict[str, Any]:
         groww = accounts.groww_file(user.id).exists() and groww_client.connected(
             groww_client.AuthStore(accounts.groww_file(user.id)).read())
         info["robinhood_connected"] = robinhood
+        info["robinhood_login_enabled"] = rh_login.ENABLED      # the email + password way is offered
         info["groww_connected"] = groww
         info["broker_connected"] = groww if info["broker"] == brokers.GROWW else robinhood
         # the country has not been chosen yet when nothing is connected and nothing was saved
@@ -176,6 +178,7 @@ def _rh_token_info() -> dict[str, Any]:
     data = store.read()
     expires_at = store.expires_at()
     tokens = data.get("tokens") or {}
+    by_login = rh_login.uses_login(data)
     return {
         "broker": brokers.ROBINHOOD,
         "broker_label": "Robinhood",
@@ -185,8 +188,18 @@ def _rh_token_info() -> dict[str, Any]:
         "token_expires_in": None if expires_at is None else int(expires_at - time.time()),
         "logged_in_at": data.get("logged_in_at"),
         "last_refresh_at": data.get("obtained_at"),
-        "server_url": data.get("server_url") or config.ROBINHOOD_MCP_URL,
+        "server_url": data.get("server_url") or (rh_login.API_BASE if by_login else config.ROBINHOOD_MCP_URL),
+        # which of the two ways this person connected: "agentic" (OAuth, MCP) or "login" (email + password)
+        "method": rh_login.METHOD if by_login else "agentic",
+        "method_label": rh_login.METHOD_LABEL if by_login else "Robinhood Agentic Trading",
+        "username": data.get("username") or "" if by_login else "",
+        "login_method_enabled": rh_login.ENABLED,
     }
+
+
+def _rh_uses_login() -> bool:
+    """True when this person's Robinhood is connected with email and password."""
+    return brokers.broker() == brokers.ROBINHOOD and rh_login.uses_login(rh_client.AuthStore().read())
 
 
 def _groww_token_info() -> dict[str, Any]:
@@ -226,6 +239,8 @@ def _saved_tools() -> list[dict[str, Any]]:
     """The tool list of this person's broker."""
     if brokers.broker() == brokers.GROWW:
         return groww_client.TOOLS
+    if _rh_uses_login():
+        return rh_login.TOOLS
     return rh_client.load_saved_tools()
 
 
@@ -255,7 +270,7 @@ def _error_response(exc: BaseException) -> JSONResponse:
         return JSONResponse({"detail": str(leaf), "login_required": True}, status_code=401)
     if isinstance(leaf, orders.TemplateError):
         return JSONResponse({"detail": str(leaf)}, status_code=400)
-    if isinstance(leaf, groww_client.GrowwError):
+    if isinstance(leaf, (groww_client.GrowwError, rh_login.RobinhoodError)):
         return JSONResponse({"detail": str(leaf)}, status_code=400)
     log.warning("Broker request failed: %s: %s", type(leaf).__name__, leaf)
     return JSONResponse({"detail": f"{type(leaf).__name__}: {leaf}"}, status_code=502)

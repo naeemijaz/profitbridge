@@ -380,11 +380,15 @@ def all_orders_for_export(**filters: Any) -> list[dict[str, Any]]:
 
 # What a member (not an administrator) sees on the Activity page: ProfitBridge's own lines about
 # their account, first line only, without library errors, tracebacks or sign-in plumbing.
-ACTIVITY_LOGGERS = ("bridge", "dashboard", "groww", "rh_client")
+ACTIVITY_LOGGERS = ("bridge", "dashboard", "groww", "rh_client", "rh_login")
 ACTIVITY_HIDDEN = (
     "%sign-in link created%", "%code received%", "%registering with Robinhood again%", "Logging at %",
     "Token refresh rejected%", "Token keep-alive failed%", "Worker error%", "Order tracking failed%",
     "Could not %", "%crashed%", "Request to %", "Response from %", "Calling %", "%Traceback%",
+    # the email + password connection: every REST call and the sign-in plumbing
+    "Robinhood POST %", "Robinhood GET %", "Robinhood answered %", "Robinhood asked to slow down%",
+    "Robinhood asks to verify%", "Robinhood refused a verification code%", "Robinhood sign-in started%",
+    "Robinhood login renewed%", "Robinhood did not confirm%",
 )
 
 

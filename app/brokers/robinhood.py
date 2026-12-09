@@ -200,7 +200,11 @@ async def login(
     real = AuthStore()
     store = AuthStore(path=real.path.with_name(real.path.stem + ".signin.json"))
     store.path.parent.mkdir(parents=True, exist_ok=True)
-    store.write(real.read())
+    current = real.read()
+    # The email + password sign-in (robinhood_login.py) keeps its login in this same file. Its
+    # tokens belong to another client, so an Agentic sign-in starts from an empty copy; the
+    # saved login itself stays untouched until this sign-in has succeeded.
+    store.write({} if str(current.get("method") or "").lower() == "login" else current)
     try:
         return await _login_into(store, real, manual=manual, open_browser=open_browser, url_callback=url_callback,
                                  fresh=fresh, pasted=pasted, redirect_uri=redirect_uri)
@@ -365,6 +369,10 @@ class TokenManager:
         data = self.store.read()
         if not (data.get("tokens") or {}).get("access_token"):
             raise LoginRequired("Robinhood is not connected. Connect it on the Robinhood page.")
+        if str(data.get("method") or "").lower() == "login":
+            # Saved by the email + password sign-in: those tokens are not for the Agentic server.
+            raise LoginRequired("Robinhood is connected with email and password. Restart ProfitBridge, "
+                                "or connect Robinhood again.")
         return data
 
     async def get_access_token(self) -> str:

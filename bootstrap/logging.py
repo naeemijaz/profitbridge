@@ -18,7 +18,7 @@ from app.models import database as db
 
 # Every logger ProfitBridge writes to. A line from any of these reaches the Logs page;
 # anything else (a library) only gets there when it is a warning or an error.
-OUR_LOGGERS = ("bridge", "dashboard", "groww", "rh_client")
+OUR_LOGGERS = ("bridge", "dashboard", "groww", "rh_client", "rh_login")
 
 log = logging.getLogger("bridge")
 

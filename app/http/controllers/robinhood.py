@@ -1,4 +1,10 @@
-"""The Robinhood connection (United States): OAuth sign-in, accounts, live data and tools."""
+"""The Robinhood connection (United States): both ways of signing in, accounts, live data and tools.
+
+Two ways to connect, one at a time per person:
+
+    Agentic   /api/robinhood/login ...     OAuth on Robinhood's page, then MCP   (app/brokers/robinhood.py)
+    Login     /api/robinhood/signin ...    Robinhood email + password, REST      (app/brokers/robinhood_login.py)
+"""
 
 from __future__ import annotations
 
@@ -17,10 +23,11 @@ from app import brokers
 from app.models import accounts
 from app.brokers import groww as groww_client
 from app.brokers import robinhood as rh_client
+from app.brokers import robinhood_login as rh_login
 from app.services import orders
 from app.http.kernel import (
-    _account_number, _accounts_cache, _bridge, _ctx, _error_response, _json, _list_accounts, _pf, _rh_token_info,
-    _saved_tools, _view_account, api, router,
+    _account_number, _accounts_cache, _bridge, _ctx, _error_response, _forget_broker_caches, _json, _list_accounts,
+    _pf, _rh_token_info, _rh_uses_login, _saved_tools, _switch_country, _view_account, api, router,
 )
 
 log = logging.getLogger("dashboard")
@@ -38,6 +45,158 @@ _login_owner: dict[str, Any] = {"user_id": None}
 _by_state: dict[str, dict[str, Any]] = {}
 
 
+# ----------------------------------------------------------------------------- second way in: email + password
+# Unlike the OAuth sign-in nothing comes back to a shared port, so any number of people can
+# sign in at the same time. Each person has an own task, an own state and an own answer slot.
+SIGNIN_TRIES = 5                    # sign-ins one person may start ...
+SIGNIN_WINDOW_SECONDS = 900         # ... within this time (keeps a wrong password from locking the Robinhood account)
+
+_signin = accounts.PerUser("rh_signin", lambda: {"state": "idle", "step": None, "need": None, "error": None,
+                                                 "username": None, "started": None, "finished": None})
+_signin_run = accounts.PerUser("rh_signin_run", lambda: {"task": None, "answer": None, "tries": []})
+
+SIGNIN_STEPS = {
+    "signing_in": "Signing in to Robinhood…",
+    "verifying": "Robinhood wants to verify this sign-in…",
+    "approve": "Waiting for you to approve in the Robinhood app…",
+    "checking": "Checking the code…",
+    "finishing": "Robinhood is finishing the verification…",
+    "reading": "Signed in. Reading your account…",
+}
+
+
+def _signin_public() -> dict[str, Any]:
+    """The progress of this person's email + password sign-in. Never a password or a token."""
+    state = dict(_signin)
+    state["message"] = SIGNIN_STEPS.get(state.get("step") or "", "")
+    state["enabled"] = rh_login.ENABLED
+    return state
+
+
+async def _use_new_login(method: str) -> None:
+    """A Robinhood login was just saved. Make the person's bridge use it.
+
+    The two ways need different sessions, so when the way changed the bridge is rebuilt;
+    otherwise closing the session is enough (the next call opens it with the new tokens).
+    """
+    bridge = _bridge()
+    if getattr(bridge, "method", "agentic") != method:
+        bridge = await _ctx["rebuild_bridge"](accounts.require())
+    else:
+        await bridge.rh.close()
+    bridge.login_problem = None
+
+
+async def _run_signin(username: str, password: str, mfa_code: str) -> None:
+    loop = asyncio.get_running_loop()
+
+    async def ask(info: dict[str, Any]) -> str:
+        """Robinhood wants a code: show the box on the dashboard and wait for the answer."""
+        future: asyncio.Future[str] = loop.create_future()
+        _signin_run["answer"] = future
+        _signin.update(state="code", step=None, error=None,
+                       need={"kind": info.get("kind"), "via": info.get("via"), "problem": info.get("error"),
+                             "attempts_left": info.get("attempts_left")})
+        try:
+            return await future
+        finally:
+            _signin_run["answer"] = None
+
+    def tell(info: dict[str, Any]) -> None:
+        step = str(info.get("step") or "")
+        _signin.update(state="approve" if step == "approve" else "working", step=step, need=None)
+
+    try:
+        await rh_login.connect(username, password, ask=ask, tell=tell, mfa_code=mfa_code, store=rh_client.AuthStore())
+        await _forget_broker_caches()
+        await _use_new_login(rh_login.METHOD)
+        _signin.update(state="done", step=None, need=None, error=None, finished=time.time())
+        log.info("Robinhood connected from the dashboard (email and password)")
+    except asyncio.CancelledError:
+        _signin.update(state="idle", step=None, need=None, error=None)
+        raise
+    except rh_login.SignInError as exc:
+        _signin.update(state="error", step=None, need=None, error=str(exc), finished=time.time())
+        log.warning("Robinhood sign-in did not finish: %s", exc)
+    except BaseException as exc:  # noqa: BLE001 - shown to the person
+        leaf = _ctx["leaf"](exc)
+        message = str(leaf) if isinstance(leaf, (rh_client.LoginRequired, rh_login.RobinhoodError)) \
+            else f"{type(leaf).__name__}: {leaf}"
+        _signin.update(state="error", step=None, need=None, error=message, finished=time.time())
+        log.warning("Robinhood sign-in failed: %s", message)
+    finally:
+        password = ""  # noqa: F841 - dropped as soon as the sign-in is over
+
+
+async def _signin_settled(seconds: float) -> dict[str, Any]:
+    """Wait a little, so the answer already says what Robinhood wants next."""
+    for _ in range(int(seconds * 10)):
+        if _signin["state"] != "working":
+            break
+        await asyncio.sleep(0.1)
+    return _signin_public()
+
+
+@api.post("/robinhood/signin")
+async def robinhood_signin(request: Request):
+    """Connect Robinhood with the Robinhood email and password. The password is used for this
+    one sign-in and is not stored or logged."""
+    if not rh_login.ENABLED:
+        raise HTTPException(status_code=403, detail="Signing in with email and password is switched off on this ProfitBridge.")
+    body = await _json(request)
+    username = str(body.get("username") or "").strip()
+    password = str(body.get("password") or "")
+    mfa_code = str(body.get("mfa_code") or "").strip()
+    if not username or not password:
+        raise HTTPException(status_code=400, detail="Enter your Robinhood email and password.")
+    if len(username) > 254 or len(password) > 256 or len(mfa_code) > 12:
+        raise HTTPException(status_code=400, detail="That does not look like a Robinhood email and password.")
+    task = _signin_run["task"]
+    if task and not task.done():
+        raise HTTPException(status_code=409, detail="A Robinhood sign-in is already running. Finish or cancel it first.")
+    now = time.time()
+    tries = [t for t in _signin_run["tries"] if now - t < SIGNIN_WINDOW_SECONDS]
+    if len(tries) >= SIGNIN_TRIES:
+        wait = int((SIGNIN_WINDOW_SECONDS - (now - tries[0])) // 60) + 1
+        raise HTTPException(status_code=429, detail=f"Too many sign-in attempts. Wait {wait} minute{'' if wait == 1 else 's'} "
+                                                    "and try again, so Robinhood does not lock the account.")
+    _signin_run["tries"] = tries + [now]
+
+    if brokers.broker() != brokers.ROBINHOOD:
+        await _switch_country("US")
+    oauth = _login_run["task"]              # a half-finished OAuth sign-in is given up
+    if oauth and not oauth.done():
+        oauth.cancel()
+    _signin.update(state="working", step="signing_in", need=None, error=None, started=now, finished=None,
+                   username=rh_login.mask_username(username))
+    _signin_run["task"] = asyncio.create_task(_run_signin(username, password, mfa_code))
+    return await _signin_settled(12)
+
+
+@api.post("/robinhood/signin/code")
+async def robinhood_signin_code(request: Request):
+    """The code Robinhood sent (SMS, email) or the one from the authenticator app."""
+    body = await _json(request)
+    code = "".join(ch for ch in str(body.get("code") or "") if ch.isalnum())
+    if not 4 <= len(code) <= 12:
+        raise HTTPException(status_code=400, detail="Type the code exactly as Robinhood sent it.")
+    task, answer = _signin_run["task"], _signin_run["answer"]
+    if not task or task.done() or answer is None or answer.done():
+        raise HTTPException(status_code=400, detail="No sign-in is waiting for a code. Start again.")
+    _signin.update(state="working", step="checking", need=None)
+    answer.set_result(code)
+    return await _signin_settled(15)
+
+
+@api.post("/robinhood/signin/cancel")
+async def robinhood_signin_cancel():
+    task = _signin_run["task"]
+    if task and not task.done():
+        task.cancel()
+    _signin.update(state="idle", step=None, need=None, error=None)
+    return _signin_public()
+
+
 # ============================================================================= Robinhood
 @api.get("/robinhood/status")
 async def robinhood_status():
@@ -47,7 +206,8 @@ async def robinhood_status():
         "account": _account_number(),
         "account_pinned": bool(config.ACCOUNT_NUMBER),
         "login": dict(_login_state),
-        "tools_saved": len(rh_client.load_saved_tools()),
+        "signin": _signin_public(),
+        "tools_saved": len(_saved_tools()) if brokers.broker() == brokers.ROBINHOOD else len(rh_client.load_saved_tools()),
         "is_current": brokers.broker() == brokers.ROBINHOOD,
     }
 
@@ -84,8 +244,7 @@ async def _run_login(fresh: bool, redirect_uri: str) -> None:
                                       pasted=_login_run["pasted"], redirect_uri=redirect_uri)
         _login_state.update(state="done", finished=time.time(), url=None, tools=len(tools))
         finish("done", None)
-        _bridge().login_problem = None
-        await _bridge().rh.close()          # the next call uses the new login
+        await _use_new_login("agentic")     # the next call uses the new login
         _ctx["account_cache"].clear()
         _accounts_cache.update(at=0.0, items=[])
         _pf.update(at=0.0, live=None, trades=None, error=None)
@@ -223,11 +382,22 @@ async def robinhood_logout(request: Request):
     body = await _json(request)
     if body.get("confirm") != "DISCONNECT":
         raise HTTPException(status_code=400, detail="Type DISCONNECT to confirm")
-    rh_client.AuthStore().clear()
-    await _bridge().rh.close()
+    task = _signin_run["task"]
+    if task and not task.done():
+        task.cancel()
+    store = rh_client.AuthStore()
+    by_login = rh_login.uses_login(store.read())
+    if by_login:
+        await rh_login.revoke(store)        # ends the session at Robinhood too (best effort)
+    store.clear()
+    if by_login:
+        await _ctx["rebuild_bridge"](accounts.require())
+    else:
+        await _bridge().rh.close()
     _ctx["account_cache"].clear()
     _accounts_cache.update(at=0.0, items=[])
     _pf.update(at=0.0, live=None, trades=None, error=None)
+    _signin.update(state="idle", step=None, need=None, error=None)
     _bridge().login_problem = "Robinhood is not connected"
     log.warning("Robinhood disconnected")
     return _rh_token_info()
@@ -300,6 +470,8 @@ async def tool_detail(name: str):
 async def tools_refresh():
     if brokers.broker() == brokers.GROWW:
         return {"count": len(groww_client.TOOLS)}     # fixed list, nothing to fetch
+    if _rh_uses_login():
+        return {"count": len(rh_login.TOOLS)}         # fixed list as well
     try:
         items = await rh_client._list_tools(_bridge().rh)
         rh_client.save_tools(items)
