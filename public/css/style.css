@@ -785,28 +785,58 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 2px 6px; border-radi
   .grid.pf-top { grid-template-columns: minmax(0, 1fr); }
   .pf-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-@media (min-width: 901px) and (max-width: 1380px) { .pf-table th:nth-child(3), .pf-table td:nth-child(3) { display: none; } }
-@media (min-width: 901px) and (max-width: 1260px) {
-  .pf-table th:nth-child(2), .pf-table td:nth-child(2) { display: none; }
-  .only-phone { display: inline; }
-  .not-phone { display: none; }
+/* Dashboard, lower row: Holdings gets two thirds, Closed trades one third; stacked on smaller screens. */
+.grid.pf-bottom { grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr); align-items: start; }
+@media (max-width: 1280px) { .grid.pf-bottom { grid-template-columns: minmax(0, 1fr); } }
+
+/* Holdings table: columns fold by the width of the card itself, not of the window, so the
+   table always fits and never needs sideways scrolling. */
+.pf-hold { container-type: inline-size; container-name: hold; }
+.pf-tools { display: flex; align-items: center; gap: 12px; padding: 0 20px 12px; flex-wrap: wrap; }
+.pf-tools[hidden] { display: none; }
+.pf-search { max-width: 240px; height: 36px; }
+.th-sort { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font: inherit; color: inherit; border-radius: 6px; }
+.th-sort:hover, .th-sort.active { color: var(--text); }
+.th-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.th-arrow { font-style: normal; font-size: 9px; width: 9px; display: inline-block; }
+.pf-table tbody tr:hover { background: var(--surface-2); }
+.pf-more { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 13px; border: 0; border-top: 1px solid var(--border);
+  background: transparent; color: var(--accent); font: inherit; font-weight: 650; font-size: 13.5px; cursor: pointer; border-radius: 0 0 var(--r-lg, 16px) var(--r-lg, 16px); }
+.pf-more:hover { background: var(--surface-2); }
+.pf-more svg { width: 15px; height: 15px; transform: rotate(90deg); }
+.when-narrow { display: none; }
+@container hold (max-width: 760px) {
+  .pf-table .c-shares { display: none; }
+  .when-narrow { display: inline; }
+  .when-wide { display: none; }
+}
+@container hold (max-width: 600px) {
   .pf-table .close-pos span:not(.spinner) { display: none; }
   .pf-table .close-pos { width: 36px; padding: 0; justify-content: center; }
 }
-@media (max-width: 1040px) { .pf .grid.two { grid-template-columns: minmax(0, 1fr); } }
+@container hold (max-width: 500px) {
+  .pf-table .c-price { display: none; }
+  .pf-table th, .pf-table td { padding-left: 6px; padding-right: 6px; }
+  .pf-table th:first-child, .pf-table td:first-child { padding-left: 16px; }
+  .pf-table td.pf-act { padding-right: 14px; }
+  .pf-tools { padding: 0 16px 12px; }
+  .pf-search { max-width: none; flex: 1; }
+  /* the long "shares × cost" line gives way first, so value, profit and Close always fit */
+  .pf-table { table-layout: fixed; }
+  .pf-table th:first-child, .pf-table td:first-child { width: 30%; overflow: hidden; text-overflow: ellipsis; }
+  .pf-table td:first-child .sub { overflow: hidden; text-overflow: ellipsis; }
+  .pf-table td.pf-act, .pf-table th:last-child { width: 54px; }
+  .pf-table td.num { overflow: hidden; text-overflow: ellipsis; }
+}
+@container hold (max-width: 380px) {
+  .pf-table { font-size: 12.5px; }
+  .pf-table td .sub { font-size: 11px; }
+}
 @media (max-width: 900px) { .pf-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) {
   .pf-main { padding: 18px 16px 14px; }
   .pf-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pf-y { display: none; }
-  .pf-table th, .pf-table td { padding-left: 10px; padding-right: 10px; }
-  .pf-table th:nth-child(2), .pf-table td:nth-child(2), .pf-table th:nth-child(3), .pf-table td:nth-child(3) { display: none; }
-  .only-phone { display: inline; }
-  .pf-table .close-pos span:not(.spinner) { display: none; }
-  .pf-table .close-pos { width: 36px; padding: 0; justify-content: center; }
-  .not-phone { display: none; }
-  .pf-table th:first-child, .pf-table td:first-child { padding-left: 16px; }
-  .pf-table td.pf-act { padding-right: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

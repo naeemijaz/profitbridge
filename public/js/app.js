@@ -1536,7 +1536,19 @@
     const seg = h("div", { class: "segmented pf-range", role: "group", "aria-label": "Chart period" },
       PF_RANGES.map(([id, label, title]) => h("button", { type: "button", dataset: { r: id }, title: `Show ${title}`, class: id === range ? "active" : null, onclick: () => setRange(id) }, label)));
     const tiles = h("div", { class: "pf-tiles" });
-    const holdingsEl = h("div", { class: "card-body flush" });
+    // Holdings: find, sort and "show all" are remembered while the numbers refresh every few seconds.
+    const HOLD_FIRST = 10;                      // rows shown before "Show all"
+    const hold = { sort: "value", dir: -1, q: "", all: false };
+    try {
+      const saved = JSON.parse(localStorage.getItem("tb-hold-sort") || "null");
+      if (saved && ["symbol", "quantity", "price", "value", "pl", "day_pct"].includes(saved.sort)) { hold.sort = saved.sort; hold.dir = saved.dir === 1 ? 1 : -1; }
+    } catch (e) { /* default order */ }
+    const holdSearch = h("input", { class: "input pf-search", type: "search", placeholder: "Find a symbol…", autocomplete: "off", spellcheck: "false", "aria-label": "Find a holding",
+      oninput: () => { hold.q = holdSearch.value.trim().toUpperCase(); drawHoldings(); } });
+    const holdNote = h("span", { class: "small muted" });
+    const holdTools = h("div", { class: "pf-tools", hidden: true }, holdSearch, holdNote);
+    const holdSlot = h("div");
+    const holdingsEl = h("div", { class: "card-body flush pf-hold" }, holdTools, holdSlot);
     const tradesEl = h("div", { class: "card-body flush" });
     const tradesSub = h("div", { class: "sub" });
     const holdingsSub = h("div", { class: "sub" });
@@ -1551,7 +1563,7 @@
             seg),
           chartEl, splitEl),
         tiles),
-      h("div", { class: "grid two section-gap" },
+      h("div", { class: "grid pf-bottom section-gap" },
         h("section", { class: "card" }, h("div", { class: "card-head" }, h("div", null, h("h3", null, "Holdings"), holdingsSub), h("div", { class: "flex", style: { gap: "8px" } }, closeAllSlot, h("a", { class: "btn sm ghost", href: "/trade" }, "Trade"))), holdingsEl),
         h("section", { class: "card" }, h("div", { class: "card-head" }, h("div", null, h("h3", null, "Closed trades"), tradesSub), h("a", { class: "btn sm ghost", href: "/orders" }, "All orders")), tradesEl)));
 
@@ -1584,11 +1596,64 @@
 
     // Close a stock position: one sell for every share that is free to sell.
     const closing = new Map();   // symbol -> { qty, at } while a closing order is on its way
+    // The holdings table. Columns fold away by the width of the card itself (container
+    // queries in style.css), so nothing is ever cut off or needs sideways scrolling.
+    function drawHoldings() {
+      const live = data && data.live;
+      const all = live ? live.holdings : [];
+      const opts = live ? live.options : [];
+      if (!all.length && !opts.length) {
+        holdTools.hidden = true;
+        put(clear(holdSlot), emptyState(live ? "No open positions" : "Nothing to show", live ? "Positions appear here as soon as an order fills." : null, "inbox"));
+        return;
+      }
+      holdTools.hidden = all.length <= HOLD_FIRST;
+      const total = all.reduce((sum, r) => sum + (r.value || 0), 0);
+      const key = hold.sort;
+      const rank = (r) => (key === "symbol" ? r.symbol : (r[key] === null || r[key] === undefined ? -Infinity : r[key]));
+      let rows = all.filter((r) => !hold.q || String(r.symbol).toUpperCase().includes(hold.q));
+      rows.sort((a, b) => { const x = rank(a), y = rank(b); return (x < y ? -1 : x > y ? 1 : 0) * hold.dir || String(a.symbol).localeCompare(String(b.symbol)); });
+      const matched = rows.length;
+      const cut = !hold.all && !hold.q && rows.length > HOLD_FIRST;
+      if (cut) rows = rows.slice(0, HOLD_FIRST);
+      holdNote.textContent = hold.q ? `${matched} of ${all.length} match` : "";
+
+      const sortTh = (id, label, cls) => h("th", { class: cls || null, "aria-sort": hold.sort === id ? (hold.dir === 1 ? "ascending" : "descending") : null },
+        h("button", { type: "button", class: `th-sort${hold.sort === id ? " active" : ""}`, title: `Sort by ${label.toLowerCase()}`, onclick: () => {
+          if (hold.sort === id) hold.dir = -hold.dir; else { hold.sort = id; hold.dir = id === "symbol" ? 1 : -1; }
+          try { localStorage.setItem("tb-hold-sort", JSON.stringify({ sort: hold.sort, dir: hold.dir })); } catch (e) { /* not saved */ }
+          drawHoldings();
+        } }, label, h("i", { class: "th-arrow" }, hold.sort === id ? (hold.dir === 1 ? "▲" : "▼") : "")));
+
+      const table = h("table", { class: "pf-table" },
+        h("thead", null, h("tr", null, sortTh("symbol", "Symbol"), sortTh("quantity", "Shares", "num c-shares"), sortTh("price", "Price", "num c-price"),
+          sortTh("value", "Value", "num"), sortTh("pl", "Profit", "num"), h("th", { class: "num", "aria-label": "Close position" }))),
+        h("tbody", null,
+          rows.map((r) => h("tr", null,
+            h("td", null, h("b", null, r.symbol), h("div", { class: "sub" },
+              h("span", { class: "when-narrow" }, `${Number(r.quantity).toLocaleString(undefined, { maximumFractionDigits: 2 })} share${Number(r.quantity) === 1 ? "" : "s"}`),
+              h("span", { class: "when-wide" }, r.average_price ? `Avg cost ${money(r.average_price)}` : "Cost unknown"))),
+            h("td", { class: "num c-shares" }, num(r.quantity)),
+            h("td", { class: "num c-price" }, money(r.price), r.day_pct !== null ? h("div", { class: `sub num-${toneOf(r.day_pct)}` }, `${signedPct(r.day_pct)} today`) : null),
+            h("td", { class: "num" }, money(r.value), total > 0 && r.value ? h("div", { class: "sub" }, `${(r.value / total * 100).toFixed(1)}% of holdings`) : null),
+            h("td", { class: "num" }, r.pl === null ? "—" : [h("span", { class: `num-${toneOf(r.pl)}` }, signedMoney(r.pl)), h("div", { class: `sub num-${toneOf(r.pl)}` }, signedPct(r.pl_pct))]),
+            h("td", { class: "num pf-act" }, closeButton(r)))),
+          hold.q ? null : opts.map((o) => h("tr", null,
+            h("td", null, h("b", null, `${o.symbol || ""} ${o.expiration || ""}`), h("div", { class: "sub" }, h("span", { class: "when-narrow" }, `${num(o.quantity)} × `), `${o.strike === null ? "" : num(o.strike)} ${String(o.option_type || "").toUpperCase()}, ${o.position}`)),
+            h("td", { class: "num c-shares" }, num(o.quantity)), h("td", { class: "num c-price" }, "—"), h("td", { class: "num" }, "—"), h("td", { class: "num" }, h("span", { class: "sub" }, "Option")),
+            h("td", { class: "num pf-act" }, h("a", { class: "btn sm close-pos", href: "/trade", title: "Close this option on the Trade page" }, icon("x"), h("span", null, "Close")))))));
+
+      put(clear(holdSlot),
+        rows.length || opts.length ? h("div", { class: "table-wrap" }, table) : emptyState(`Nothing called ${hold.q}`, "Check the symbol, or clear the search.", "inbox"),
+        cut ? h("button", { type: "button", class: "pf-more", onclick: () => { hold.all = true; drawHoldings(); } }, `Show all ${all.length} positions`, icon("chevron"))
+          : hold.all && !hold.q && all.length > HOLD_FIRST ? h("button", { type: "button", class: "pf-more", onclick: () => { hold.all = false; drawHoldings(); holdingsEl.scrollIntoView({ block: "nearest" }); } }, `Show the top ${HOLD_FIRST} only`) : null);
+    }
+
     function closeButton(r) {
       const pending = closing.get(r.symbol);
       if (pending && (pending.qty !== r.quantity || Date.now() - pending.at > 90000)) closing.delete(r.symbol);
-      if (closing.has(r.symbol)) return h("button", { class: "btn sm close-pos", disabled: true }, h("span", { class: "spinner" }), "Closing");
-      if (!(r.available > 0)) return h("button", { class: "btn sm close-pos", disabled: true, title: "These shares are already in an open sell order" }, icon("x"), "Close");
+      if (closing.has(r.symbol)) return h("button", { class: "btn sm close-pos", disabled: true }, h("span", { class: "spinner" }), h("span", null, "Closing"));
+      if (!(r.available > 0)) return h("button", { class: "btn sm close-pos", disabled: true, title: "These shares are already in an open sell order" }, icon("x"), h("span", null, "Close"));
       return h("button", { class: "btn sm close-pos", title: `Sell ${num(r.available)} ${r.symbol} at market`, "aria-label": `Close ${r.symbol}`, onclick: () => closePosition(r) }, icon("x"), h("span", null, "Close"));
     }
     async function closePosition(r) {
@@ -1803,21 +1868,7 @@
       holdingsSub.textContent = live ? `${rows.length + opts.length} position${rows.length + opts.length === 1 ? "" : "s"}` : "";
       put(clear(closeAllSlot), closingAll ? h("button", { class: "btn sm close-pos", disabled: true }, h("span", { class: "spinner" }), "Closing all")
         : rows.length ? h("button", { class: "btn sm close-pos", title: "Sell every stock position at market", onclick: closeAll }, icon("x"), "Close all") : null);
-      put(clear(holdingsEl), rows.length || opts.length ? h("div", { class: "table-wrap" }, h("table", { class: "pf-table" },
-        h("thead", null, h("tr", null, h("th", null, "Symbol"), h("th", { class: "num" }, "Shares"), h("th", { class: "num" }, "Price"), h("th", { class: "num" }, "Value"), h("th", { class: "num" }, "Profit"), h("th", { class: "num", "aria-label": "Close position" }))),
-        h("tbody", null,
-          rows.map((r) => h("tr", null,
-            h("td", null, h("b", null, r.symbol), h("div", { class: "sub" }, h("span", { class: "only-phone" }, `${num(r.quantity)} × `), r.average_price ? [h("span", { class: "not-phone" }, "Avg cost "), money(r.average_price)] : "Cost unknown")),
-            h("td", { class: "num" }, num(r.quantity)),
-            h("td", { class: "num" }, money(r.price), r.day_pct !== null ? h("div", { class: `sub num-${toneOf(r.day_pct)}` }, `${signedPct(r.day_pct)} today`) : null),
-            h("td", { class: "num" }, money(r.value)),
-            h("td", { class: "num" }, r.pl === null ? "—" : [h("span", { class: `num-${toneOf(r.pl)}` }, signedMoney(r.pl)), h("div", { class: `sub num-${toneOf(r.pl)}` }, signedPct(r.pl_pct))]),
-            h("td", { class: "num pf-act" }, closeButton(r)))),
-          opts.map((o) => h("tr", null,
-            h("td", null, h("b", null, `${o.symbol || ""} ${o.expiration || ""}`), h("div", { class: "sub" }, h("span", { class: "only-phone" }, `${num(o.quantity)} × `), `${o.strike === null ? "" : num(o.strike)} ${String(o.option_type || "").toUpperCase()}, ${o.position}`)),
-            h("td", { class: "num" }, num(o.quantity)), h("td", { class: "num" }, "—"), h("td", { class: "num" }, "—"), h("td", { class: "num" }, h("span", { class: "sub" }, "Option")),
-            h("td", { class: "num pf-act" }, h("a", { class: "btn sm close-pos", href: "/trade", title: "Close this option on the Trade page" }, icon("x"), "Close"))))))) 
-        : emptyState(live ? "No open positions" : "Nothing to show", live ? "Positions appear here as soon as an order fills." : null, "inbox"));
+      drawHoldings();
 
       // closed trades
       tradesSub.textContent = s.closed ? (d.trades_source === "robinhood" ? "From Robinhood's realized profit and loss" : "From orders placed through ProfitBridge") : "";

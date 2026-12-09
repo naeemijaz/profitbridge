@@ -225,6 +225,40 @@ function check(name, cond, extra = "") {
   check("the dashboard shows the Robinhood account in dollars", /\$41,5\d\d/.test(usDash) || /\$25,000/.test(usDash), (usDash.match(/\$[\d,.]+/g) || []).slice(0, 6).join(" "));
   check("the top bar says the broker is connected", !/Robinhood offline|Connect Robinhood/.test(usDash));
   await page.screenshot({ path: "shot-14-dashboard-us.png", fullPage: true });
+  // ---- a full account: the holdings table must fit its card at every width, with find / sort / show all
+  await fetch("http://127.0.0.1:9124/debug/many", { method: "POST" });
+  await page.click('button:has-text("Refresh")');
+  await page.waitForTimeout(5000);
+  const fits = async () => page.$eval(".pf-hold .table-wrap", (el) => el.scrollWidth <= el.clientWidth + 1);
+  const closeVisible = async () => page.$eval(".pf-hold .close-pos", (el) => { const r = el.getBoundingClientRect(), c = el.closest(".card").getBoundingClientRect(); return r.width > 0 && r.right <= c.right + 1; });
+  check("a long list starts with the ten biggest positions", (await page.$$(".pf-hold tbody tr td .close-pos[aria-label]")).length === 10 && /Show all 3\d positions/.test(await page.textContent(".pf-hold")));
+  for (const width of [1920, 1440, 1280, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 950 });
+    await page.waitForTimeout(400);
+    check(`holdings fit without sideways scrolling at ${width}px`, await fits());
+    check(`the Close button is fully visible at ${width}px`, await closeVisible());
+  }
+  await page.screenshot({ path: "shot-15-holdings-phone.png", fullPage: true });
+  await page.setViewportSize({ width: 1920, height: 950 });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: "shot-15-holdings-wide.png", fullPage: true });
+  await page.click(".pf-more");
+  await page.waitForTimeout(300);
+  check("Show all lists every position", (await page.$$(".pf-hold tbody tr")).length >= 34);
+  await page.fill(".pf-search", "so");
+  await page.waitForTimeout(300);
+  const found = await page.$$eval(".pf-hold tbody tr td:first-child b", (els) => els.map((e) => e.textContent));
+  check("the search box filters by symbol", found.length >= 2 && found.every((x) => x.includes("SO")), found.join(","));
+  await page.waitForTimeout(11000);                       // the numbers refresh every 10 s
+  check("the search survives the live refresh", (await page.inputValue(".pf-search")) === "so" && (await page.$$(".pf-hold tbody tr")).length === found.length);
+  await page.fill(".pf-search", "");
+  await page.click('.pf-hold th button:has-text("Symbol")');
+  await page.waitForTimeout(300);
+  const firstTwo = await page.$$eval(".pf-hold tbody tr td:first-child b", (els) => els.slice(0, 2).map((e) => e.textContent));
+  check("clicking a column header sorts by it", firstTwo[0] === "AAPL" && firstTwo[1] === "AMD", firstTwo.join(","));
+  await page.click('.pf-hold th button:has-text("Value")');
+  await page.waitForTimeout(300);
+
   await page.click('a[data-page="trade"]');
   await page.waitForTimeout(4000);
   const desk = await page.textContent("body");

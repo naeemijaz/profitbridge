@@ -541,3 +541,18 @@ async def debug_approve():
 async def debug_throttle():
     COUNT["throttle"] = 1
     return {"ok": True}
+
+
+@app.post("/debug/many")
+async def debug_many():
+    """A full account: 33 more positions, big and small, up and down (for the dashboard's holdings table)."""
+    names = ("NVDA SNAP SOUN SOFI UBER PATH PLTR AMD TSLA AAPL MSFT AMZN GOOG META NFLX INTC COIN HOOD RIVN LCID "
+             "NIO F GM T PFE BAC WFC DIS NKE SBUX PYPL SHOP ROKU").split()
+    for i, symbol in enumerate(names):
+        price = round(2.78 + i * 17.31, 2)
+        INSTRUMENTS[symbol] = {"id": f"33333333-cccc-4ccc-8ccc-{i:012d}", "symbol": symbol, "simple_name": symbol, "name": f"{symbol} Inc.",
+                               "tradeable": True, "tradability": "tradable", "state": "active", "type": "stock",
+                               "fractional_tradability": "tradable"}
+        PRICES[symbol] = price
+        POSITIONS[symbol] = {"quantity": round(6512.471093 / (i + 1), 6), "average_buy_price": round(price * (1.6 if i % 3 else 0.8), 2)}
+    return {"ok": True, "positions": len(POSITIONS)}
