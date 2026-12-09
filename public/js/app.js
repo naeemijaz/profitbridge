@@ -2453,7 +2453,7 @@
 
     async function trade(a) {
       const ok = await confirmModal({ title: `Trade with …${String(a.account_number).slice(-4)}?`,
-        text: `From now on every order (alerts, auto trading, the Trade page) goes to your ${typeText(a)} account …${String(a.account_number).slice(-4)}, and the dashboard shows that account. If auto trading is holding shares in the current account, sell or unsubscribe first: those shares stay where they are.`,
+        text: `From now on orders you place by hand (the Trade page, the order tester) go to your ${typeText(a)} account …${String(a.account_number).slice(-4)}, and the dashboard shows that account. Your ticker subscriptions are not moved: each keeps trading in the account chosen for it on the Auto trading page.`,
         confirmLabel: "Use this account" });
       if (!ok) return;
       try {
@@ -2467,14 +2467,18 @@
 
     const rows = menu.accounts.map((a) => {
       const sw = switchInput(a.shown, (on, input) => { a.shown = on; save(input); }, `Show account ending ${String(a.account_number).slice(-4)}`);
+      const usedBy = a.subscriptions || [];
       if (a.trading) { sw.querySelector("input").disabled = true; sw.title = "The trading account is always shown"; }
+      else if (usedBy.length) { sw.querySelector("input").disabled = true; sw.title = "Auto trading uses this account"; }
       return h("div", { class: "acct-row" },
         sw,
         h("div", { class: "grow" },
           h("div", { class: "acct-name" }, h("span", { class: "mono" }, `…${String(a.account_number).slice(-4)}`), " ", typeText(a),
             a.trading ? h("span", { class: "badge tone-green" }, "Trading account") : null),
-          h("div", { class: "small muted" }, a.trading ? "Orders go here. Always shown."
-            : menu.can_choose_trading ? "View only until you choose it for trading." : "View only. Robinhood lets the agent trade one account.")),
+          h("div", { class: "small muted" }, a.trading ? "Manual orders go here, and the dashboard shows it. Always shown."
+            : usedBy.length ? "Always shown while a subscription trades here."
+            : menu.can_choose_trading ? "Can be chosen for a ticker subscription on the Auto trading page." : "View only. Robinhood lets the agent trade one account."),
+          usedBy.length ? h("div", { class: "small" }, "Auto trading: ", h("b", null, usedBy.join(", "))) : null),
         !a.trading && menu.can_choose_trading
           ? h("button", { class: "btn sm", onclick: () => trade(a) }, "Trade with this account") : null);
     });
@@ -3727,6 +3731,26 @@
     const amountInput = (value) => h("input", { class: "input amount-input", type: "text", inputmode: "decimal", placeholder: "5,000", value: value || "", "aria-label": `Amount to invest in ${state.currency}` });
     const nextBuy = (capital) => capital * (1 - d.buffer);
 
+    // ---- which account a subscription runs in
+    // Each subscription buys and sells in one broker account. With several accounts to choose
+    // from (Robinhood with email and password), the person picks it when subscribing.
+    const chosen = new Map();       // symbol -> account picked on a card that is not subscribed yet
+    const acctName = (number) => {
+      const a = (d.accounts || []).find((x) => x.account_number === number);
+      const kind = a ? (a.nickname || (a.type ? String(a.type).replace(/_/g, " ") : "")) : "";
+      return `…${String(number || "").slice(-4)}${kind ? ` ${kind}` : ""}`;
+    };
+    const acctOf = (t) => {
+      const want = chosen.get(t.symbol);
+      return (d.accounts || []).some((a) => a.account_number === want) ? want : d.trading_account;
+    };
+    const acctRoom = (number) => (d.accounts || []).find((a) => a.account_number === number) || null;
+    const acctOptions = () => (d.accounts || []).map((a) => [a.account_number,
+      `${acctName(a.account_number)}${a.available !== null && a.available !== undefined ? ` · ${money(a.available)} available` : ""}`]);
+    const acctPicker = (t) => (d.can_choose_account ? h("div", { class: "tk-account" },
+      h("label", { class: "label" }, "Account for this subscription"),
+      selectInput(acctOptions(), acctOf(t), (v) => { chosen.set(t.symbol, v); paint(); }, { "aria-label": `Account for ${t.symbol}` })) : null);
+
     function subscribeCard(t) {
       const head = h("div", { class: "tk-top" }, h("div", null, h("div", { class: "tk-symbol" }, t.symbol), h("div", { class: "tk-name" }, t.name || "\u00a0")),
         h("div", { class: "tk-price" }, t.price ? money(t.price) : "", h("span", null, `${num(t.subscribers)} subscribed`)));
@@ -3742,11 +3766,17 @@
           h("div", { class: "btn-row" }, h("button", { class: "btn close-pos", disabled: true }, h("span", { class: "spinner" }), "Closing"),
             c.orderId ? h("button", { class: "btn ghost", onclick: () => showOrder(c.orderId) }, "Order details") : null));
       }
-      if (t.held_in_robinhood) {
+      const account = acctOf(t);
+      const room = acctRoom(account);
+      const available = room && room.available !== null && room.available !== undefined ? room.available : (d.can_choose_account ? null : d.available);
+      const heldHere = d.can_choose_account ? (t.held_by_account || {})[account] : t.held_in_robinhood;
+      const whereText = d.can_choose_account ? `your ${brokerName()} account ${acctName(account)}` : `your ${brokerName()} account`;
+      if (heldHere) {
         return h("div", { class: "card tk-card" }, head,
-          h("div", { class: "tk-note warn" }, `You already have an open ${t.symbol} position in ${brokerName()} (${num(t.held_in_robinhood)} shares). Please close the open position to subscribe.`),
+          acctPicker(t),
+          h("div", { class: "tk-note warn" }, `You already have an open ${t.symbol} position in ${whereText} (${num(heldHere)} shares). Please close the open position to subscribe${d.can_choose_account ? ", or choose another account" : ""}.`),
           h("div", { class: "btn-row" },
-            h("button", { class: "btn close-pos", onclick: () => closePosition(t) }, icon("x"), "Close position"),
+            h("button", { class: "btn close-pos", onclick: () => closePosition(t, account, heldHere) }, icon("x"), "Close position"),
             h("a", { class: "btn ghost", href: "/trade" }, "Go to Trade")));
       }
       const input = amountInput("");
@@ -3755,7 +3785,7 @@
       const fresh = justClosed.has(t.symbol);
       if (fresh) setTimeout(() => input.focus(), 50);
       const minAmount = t.min_amount || d.min;
-      const tooLittle = d.available !== null && d.available !== undefined && d.available < minAmount;
+      const tooLittle = available !== null && available !== undefined && available < minAmount;
       input.addEventListener("input", () => { err.textContent = ""; });
       return h("form", { class: "card tk-card", onsubmit: async (e) => {
         e.preventDefault();
@@ -3764,38 +3794,41 @@
         if (!(amount > 0)) { err.textContent = `Enter the amount, for example ${state.currencySymbol}5000.`; input.focus(); return; }
         if (amount < d.min) { err.textContent = `The minimum subscription is ${money(d.min)}.`; input.focus(); return; }
         if (amount < minAmount) { err.textContent = `${money(amount)} is not enough for one share of ${t.symbol}. Subscribe with at least ${money(minAmount)}.`; input.focus(); return; }
-        if (d.available !== null && d.available !== undefined && amount > d.available) {
-          err.textContent = `Only ${money(d.available)} is available to trade in your ${brokerName()} account. Please add balance or reduce the subscription size.`; input.focus(); return;
+        if (available !== null && available !== undefined && amount > available) {
+          err.textContent = `Only ${money(available)} is available to trade in ${whereText}. Please add balance or reduce the subscription size.`; input.focus(); return;
         }
         const ok = await confirmModal({ title: `Subscribe to ${t.symbol} with ${money(amount)}?`,
-          text: h("div", null, h("p", null, `On every buy signal ProfitBridge buys ${t.symbol} for about ${money(nextBuy(amount))} (${Math.round((1 - d.buffer) * 100)}% of your subscription) in your ${brokerName()} account, and sells those shares on the sell signal.`),
+          text: h("div", null, h("p", null, `On every buy signal ProfitBridge buys ${t.symbol} for about ${money(nextBuy(amount))} (${Math.round((1 - d.buffer) * 100)}% of your subscription) in ${whereText}, and sells those shares there on the sell signal.`),
             h("p", { class: "mt-8" }, "These are real orders with your money. Profit is reinvested, a loss makes the next buy smaller."), h("p", { class: "mt-8 muted" }, "You can pause or unsubscribe at any time.")),
           confirmLabel: `Subscribe to ${t.symbol}` });
         if (!ok) return;
         btn.disabled = true;
         put(clear(btn), h("span", { class: "spinner" }), "Checking balance…");
-        try { await api(`/api/auto/${t.symbol}`, { method: "POST", body: { action: "subscribe", amount } }); toast(`Subscribed to ${t.symbol}`); await load(); updateStatus(); }
+        try { await api(`/api/auto/${t.symbol}`, { method: "POST", body: { action: "subscribe", amount, account } }); chosen.delete(t.symbol); toast(`Subscribed to ${t.symbol}`); await load(); updateStatus(); }
         catch (ex) { err.textContent = ex.message; btn.disabled = false; put(clear(btn), "Subscribe"); }
       } },
         head,
         fresh ? h("div", { class: "tk-note good" }, icon("check"), h("span", null, h("b", null, "Position closed. "), "Subscribe now.")) : null,
+        acctPicker(t),
         h("label", { class: "label" }, "Subscription size"),
         h("div", { class: "amount-row" }, h("span", { class: "amount-prefix" }, state.currencySymbol), input, btn),
         err,
-        h("p", { class: "tk-help" }, tooLittle ? h("span", { style: { color: "var(--amber)" } }, `You need at least ${money(minAmount)} available. You have ${money(d.available)}.`)
-          : `Minimum ${money(minAmount)}${d.available !== null && d.available !== undefined ? ` · up to ${money(d.available)} available` : ""}. Buys with ${Math.round((1 - d.buffer) * 100)}% of it on each buy signal.`));
+        h("p", { class: "tk-help" }, tooLittle ? h("span", { style: { color: "var(--amber)" } }, `You need at least ${money(minAmount)} available${d.can_choose_account ? " in this account" : ""}. You have ${money(available)}.`)
+          : `Minimum ${money(minAmount)}${available !== null && available !== undefined ? ` · up to ${money(available)} available` : ""}. Buys with ${Math.round((1 - d.buffer) * 100)}% of it on each buy signal.`));
     }
 
     // ---- one-click close of a broker position that blocks subscribing
     const closing = new Map();      // symbol -> { orderId, detail }
     const justClosed = new Set();
-    async function closePosition(t) {
+    async function closePosition(t, account, heldQty) {
+      account = account || d.trading_account;
+      heldQty = heldQty || t.held_in_robinhood;
       const ses = marketSession();
       const how = ses.id === "regular_hours" ? "a market order, right now"
         : ses.id === "closed" ? "a market order. The market is closed, so it fills when regular hours open"
         : `a limit order at the current bid (${ses.id === "extended_hours" ? "extended hours" : "24 hour market"}: only limit orders run now)`;
       const ok = await confirmModal({ title: `Close your ${t.symbol} position?`, danger: true,
-        text: h("div", null, h("p", null, h("b", null, `Sell all ${num(t.held_in_robinhood)} ${t.symbol} shares with ${how}.`)),
+        text: h("div", null, h("p", null, h("b", null, `Sell all ${num(heldQty)} ${t.symbol} shares${d.can_choose_account ? ` in account ${acctName(account)}` : ""} with ${how}.`)),
           h("p", { class: "mt-8 small muted" }, `${ses.text}.`),
           h("p", { class: "mt-8" }, `This is a real order in your ${brokerName()} account. When it fills you can subscribe.`)),
         confirmLabel: "Close position" });
@@ -3803,7 +3836,7 @@
       closing.set(t.symbol, { orderId: null, detail: `Sending the order to ${brokerName()}.` });
       paint();
       let r;
-      try { r = await api(`/api/auto/${t.symbol}/close-position`, { method: "POST", body: { confirm: "CLOSE" } }); }
+      try { r = await api(`/api/auto/${t.symbol}/close-position`, { method: "POST", body: { confirm: "CLOSE", account } }); }
       catch (e) { closing.delete(t.symbol); paint(); toast(e.message, "error", 9000); return; }
       if (r.status === "nothing") { closing.delete(t.symbol); justClosed.add(t.symbol); toast(r.detail); await load(); return; }
       closing.set(t.symbol, { orderId: r.order_id, detail: r.detail });
@@ -3823,7 +3856,7 @@
           for (let k = 0; k < 4; k++) {          // the broker may need a moment to show the position as gone
             await load();
             const row = d.tickers.find((x) => x.symbol === symbol);
-            if (!row || !row.held_in_robinhood || r.left) break;
+            if (!row || !(d.can_choose_account ? (row.held_by_account || {})[acctOf(row)] : row.held_in_robinhood) || r.left) break;
             await sleep(2000);
           }
           return;
@@ -3850,6 +3883,13 @@
           h("p", { class: "mt-8 muted small" }, `Minimum ${money(t.min_amount || d.min)}. Your ${brokerName()} balance is checked.`)), confirmLabel: "Save size" });
         if (ok) act(t.symbol, { action: "amount", amount: input.value.replace(/[$,\s]/g, "") }, "Subscription size saved");
       };
+      const changeAccount = async () => {
+        const pick = selectInput(acctOptions(), s.account || d.trading_account, () => {}, { "aria-label": `Account for ${t.symbol}` });
+        const ok = await confirmModal({ title: `Account for your ${t.symbol} subscription`, text: h("div", null,
+          h("p", null, `Every buy and sell for ${t.symbol} goes to the account you choose here. The subscription keeps its ${money(s.capital)}; that money has to be available in the new account.`),
+          h("div", { class: "mt-12" }, pick)), confirmLabel: "Use this account" });
+        if (ok && pick.value !== s.account) act(t.symbol, { action: "account", account: pick.value }, `${t.symbol} now trades in ${acctName(pick.value)}`);
+      };
       const stop = async () => {
         const ok = await confirmModal({ title: `Unsubscribe from ${t.symbol}?`, danger: holding,
           text: holding ? `You hold ${num(s.qty)} ${t.symbol} through this subscription. The shares stay in your ${brokerName()} account and ProfitBridge will not sell them. Sell them yourself on the Trade page if you want.`
@@ -3866,11 +3906,14 @@
           h("div", null, h("span", null, "Subscribed with"), h("b", null, money(s.capital_start))),
           h("div", null, h("span", null, holding ? "In shares" : "Next buy"), h("b", null, holding ? `${money(s.cost)}` : `≈ ${money(nextBuy(s.capital))}`)),
           h("div", null, h("span", null, "Trades"), h("b", null, s.trades ? `${num(s.trades)} · ${num(s.wins)} won` : "None yet"))),
+        s.account && (d.can_choose_account || s.account !== d.trading_account)
+          ? h("div", { class: "tk-acct" }, icon("shield"), h("span", null, "Trades in account ", h("b", null, acctName(s.account)))) : null,
         s.last_note ? h("div", { class: "tk-note" }, s.last_note) : null,
         h("div", { class: "btn-row tk-actions" },
           h("button", { class: "btn sm", onclick: () => act(t.symbol, { action: s.active ? "pause" : "resume" }, s.active ? `${t.symbol} paused` : `${t.symbol} resumed`) },
             icon(s.active ? "pause" : "play"), s.active ? "Pause" : "Resume"),
           s.state === "flat" ? h("button", { class: "btn sm", onclick: changeAmount }, "Change size") : null,
+          s.state === "flat" && d.can_choose_account ? h("button", { class: "btn sm", onclick: changeAccount }, "Change account") : null,
           h("button", { class: "btn sm ghost", style: { color: "var(--red)" }, onclick: stop }, "Unsubscribe")),
         !t.enabled ? h("div", { class: "tk-note warn" }, "The admin turned this ticker off: no new buys, but the next sell signal still sells.") : null);
     }
@@ -3888,7 +3931,7 @@
           h("button", { class: "btn sm", onclick: togglePause }, icon("play"), "Resume")) : null,
         d.room_error ? h("div", { class: "banner amber" }, icon("alert"), h("div", { class: "grow text" }, `Your ${brokerName()} balance could not be read: ${d.room_error}`)) : null,
         d.connected ? h("div", { class: "stat-grid" },
-          h("div", { class: "stat-tile card" }, h("span", { "data-tip": d.reserved ? `Buying power ${money(d.buying_power)} minus ${money(d.reserved)} set aside for your subscriptions` : `Buying power in your ${brokerName()} trading account` }, "Available to subscribe"),
+          h("div", { class: "stat-tile card" }, h("span", { "data-tip": d.reserved ? `Buying power ${money(d.buying_power)} minus ${money(d.reserved)} set aside for your subscriptions` : `Buying power in your ${brokerName()} trading account` }, d.can_choose_account ? `Available in ${acctName(d.trading_account)}` : "Available to subscribe"),
             h("b", null, d.available === null || d.available === undefined ? "—" : money(d.available))),
           h("div", { class: "stat-tile card" }, h("span", null, "Subscriptions"), h("b", null, `${num(following.length)}`)),
           h("div", { class: "stat-tile card" }, h("span", null, "Subscribed with"), h("b", null, money(start))),

@@ -36,7 +36,8 @@ MACHINES: dict[str, str] = {}                # machine id -> workflow id
 CHALLENGES: dict[str, dict[str, Any]] = {}   # challenge id -> {...}
 ORDERS: dict[str, dict[str, Any]] = {}
 OPTION_ORDERS: dict[str, dict[str, Any]] = {}
-POSITIONS: dict[str, dict[str, float]] = {"MARA": {"quantity": 1100.0, "average_buy_price": 14.2}}
+# positions are kept per account, like the real thing
+POSITIONS: dict[str, dict[str, dict[str, float]]] = {"5QT11111": {"MARA": {"quantity": 1100.0, "average_buy_price": 14.2}}, "8RA22222": {}}
 COUNT = {"logins": 0, "refreshes": 0, "posts": 0, "gets": 0, "prompt_polls": 0, "throttle": 0, "revoked": 0}
 SEEN: list[dict[str, Any]] = []              # every sign-in form, password blanked, for the tests to inspect
 SEQ = {"n": 0}
@@ -241,8 +242,8 @@ async def account(number: str, request: Request):
     return row or JSONResponse({"detail": "Not found."}, status_code=404)
 
 
-def invested() -> float:
-    return sum(p["quantity"] * PRICES.get(s, 0) for s, p in POSITIONS.items())
+def invested(number: str = "5QT11111") -> float:
+    return sum(p["quantity"] * PRICES.get(s, 0) for s, p in POSITIONS.get(number, {}).items())
 
 
 @app.get("/portfolios/{number}/")
@@ -253,9 +254,9 @@ async def portfolio(number: str, request: Request):
     row = next((a for a in ACCOUNTS if a["account_number"] == number), None)
     if not row:
         return JSONResponse({"detail": "Not found."}, status_code=404)
-    value = float(row["cash"]) + (invested() if number == "5QT11111" else 0)
+    value = float(row["cash"]) + invested(number)
     return {"account": f"{base(request)}/accounts/{number}/", "equity": f"{value:.4f}", "extended_hours_equity": f"{value:.4f}",
-            "market_value": f"{invested() if number == '5QT11111' else 0:.4f}", "withdrawable_amount": row["cash_available_for_withdrawal"],
+            "market_value": f"{invested(number):.4f}", "withdrawable_amount": row["cash_available_for_withdrawal"],
             "equity_previous_close": f"{value - 10:.4f}"}
 
 
@@ -264,13 +265,12 @@ async def positions(request: Request):
     who = user_of(request)
     if not who:
         return denied()
-    if request.query_params.get("account_number") != "5QT11111":
-        return {"next": None, "results": []}
+    number = request.query_params.get("account_number") or ""
     rows = []
-    for symbol, pos in POSITIONS.items():
+    for symbol, pos in POSITIONS.get(number, {}).items():
         instrument = INSTRUMENTS[symbol]
         held = sum(float(o["quantity"]) for o in ORDERS.values()
-                   if o["symbol"] == symbol and o["side"] == "sell" and o["state"] in ("queued", "confirmed"))
+                   if o["symbol"] == symbol and o["account_number"] == number and o["side"] == "sell" and o["state"] in ("queued", "confirmed"))
         # no "symbol" here on purpose: the client has to look it up from the instrument
         rows.append({"instrument": f"{base(request)}/instruments/{instrument['id']}/", "instrument_id": instrument["id"],
                      "quantity": f"{pos['quantity']:.8f}", "average_buy_price": f"{pos['average_buy_price']:.4f}",
@@ -339,7 +339,8 @@ def advance(order: dict[str, Any]) -> None:
             and (order["type"] == "market" or order.get("preset_percent_limit") or order.get("marketable")):
         order.update(state="filled", cumulative_quantity=order["quantity"], average_price=f"{PRICES[order['symbol']]:.8f}",
                      updated_at="2026-12-09T15:00:05Z")
-        qty, pos = float(order["quantity"]), POSITIONS.setdefault(order["symbol"], {"quantity": 0.0, "average_buy_price": 0.0})
+        qty = float(order["quantity"])
+        pos = POSITIONS.setdefault(order["account_number"], {}).setdefault(order["symbol"], {"quantity": 0.0, "average_buy_price": 0.0})
         if order["side"] == "buy":
             total = pos["quantity"] * pos["average_buy_price"] + qty * PRICES[order["symbol"]]
             pos["quantity"] += qty
@@ -379,7 +380,7 @@ async def place(request: Request):
     price = float(body.get("price") or PRICES[symbol])
     if body.get("side") == "buy" and price * quantity > float(account_row["buying_power"]):
         return JSONResponse({"detail": "Not enough buying power."}, status_code=400)
-    if body.get("side") == "sell" and quantity > POSITIONS.get(symbol, {}).get("quantity", 0):
+    if body.get("side") == "sell" and quantity > POSITIONS.get(number, {}).get(symbol, {}).get("quantity", 0):
         return JSONResponse({"detail": "Not enough shares to sell."}, status_code=400)
     order_id = str(uuid.uuid4())
     marketable = body.get("type") == "limit" and body.get("trigger") == "immediate" and (
@@ -554,5 +555,5 @@ async def debug_many():
                                "tradeable": True, "tradability": "tradable", "state": "active", "type": "stock",
                                "fractional_tradability": "tradable"}
         PRICES[symbol] = price
-        POSITIONS[symbol] = {"quantity": round(6512.471093 / (i + 1), 6), "average_buy_price": round(price * (1.6 if i % 3 else 0.8), 2)}
-    return {"ok": True, "positions": len(POSITIONS)}
+        POSITIONS["5QT11111"][symbol] = {"quantity": round(6512.471093 / (i + 1), 6), "average_buy_price": round(price * (1.6 if i % 3 else 0.8), 2)}
+    return {"ok": True, "positions": len(POSITIONS["5QT11111"])}

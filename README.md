@@ -708,6 +708,8 @@ TradingView sends every alert to **one** admin webhook. The administrator keeps 
 
 Example: $5,000 → buy 118 at $40 ($4,720, $280 left) → sell at $44 ($5,192) → money $5,472 → next buy 95 % of $5,472 = 129 shares.
 
+**Each subscription has its own account.** With Robinhood connected by email and password, the subscribe card has an **Account for this subscription** menu listing every account shown on the Robinhood page with the money available in it. Every buy and sell for that ticker goes to that account only; the balance check, the "open position" check and the money set aside are all per account. The subscription card shows where it trades, and **Change account** moves it while it holds no shares. An account a subscription trades in cannot be hidden, and changing the trading account (manual orders, the dashboard) does not move any subscription. A subscription made before this choice existed keeps trading in the account it used. Robinhood Agentic and Groww trade one account, so there is nothing to choose there. The account is stored in the `account` column of `subscriptions`.
+
 Only one position at a time per ticker: a buy while holding, or a sell while not holding, is skipped and recorded. Signals are traded live, whatever the person's dry-run setting.
 
 - **United States.** Regular hours use **market** orders. In extended hours and the 24 hour market Robinhood runs only limit orders, so there a limit at the ask (buy) or bid (sell) is used.

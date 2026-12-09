@@ -295,6 +295,51 @@ async def part_one():
                                                                                   "legs": [{"option_id": contracts[0]["id"], "side": "buy", "position_effect": "open"}]}))
     check("an option order without a limit price is refused here", out["is_error"] and "limit price" in out["content"][0], out)
 
+    # ------------------------------------------------------------------ a subscription trades in the account chosen for it
+    from app.services import signals
+    real_session = signals.market_session_for
+    signals.market_session_for = lambda market, now=None: "regular_hours"      # the test must not depend on the clock
+    try:
+        accounts.add_ticker("SPY", "SPDR S&P 500", "US")
+        accounts.add_ticker("MARA", "MARA Holdings", "US")
+        sub = accounts.subscribe(user.id, "SPY", 800, "8RA22222")
+        check("a subscription remembers its account", accounts.get_subscription(user.id, "SPY")["account"] == "8RA22222")
+
+        async def wait_for(symbol, state):
+            for _ in range(40):
+                if accounts.get_subscription(user.id, symbol)["state"] == state:
+                    return True
+                await asyncio.sleep(0.5)
+            return False
+
+        result = await bridge.run(signals.trade_for_subscription, app.SIGNAL_CTX, bridge, sub, 501, "buy")
+        last = mock_state()["orders"][-1]
+        check("the buy signal is placed", result["status"] == "placed" and result["qty"] == 1, result)
+        check("... in the subscription's account, not the trading account", last["account_number"] == "8RA22222" and last["symbol"] == "SPY" and last["side"] == "buy", last["account_number"])
+        check("the fill is followed in that account", await wait_for("SPY", "long"), accounts.get_subscription(user.id, "SPY"))
+        held = content(await session.call_tool("get_equity_positions", {"account_number": "8RA22222", "nonzero": True}))
+        mine = content(await session.call_tool("get_equity_positions", {"account_number": "5QT11111", "nonzero": True}))
+        check("the shares are in that account only", [p["symbol"] for p in held] == ["SPY"] and "SPY" not in [p["symbol"] for p in mine])
+        result = await bridge.run(signals.trade_for_subscription, app.SIGNAL_CTX, bridge, accounts.get_subscription(user.id, "SPY"), 502, "sell")
+        last = mock_state()["orders"][-1]
+        check("the sell signal sells in the same account", result["status"] == "placed" and last["account_number"] == "8RA22222" and last["side"] == "sell", result)
+        check("... and the subscription is flat again with its money", await wait_for("SPY", "flat") and accounts.get_subscription(user.id, "SPY")["trades"] == 1)
+
+        old = accounts.subscribe(user.id, "MARA", 600)              # made before accounts could be chosen
+        check("an older subscription has no account yet", accounts.get_subscription(user.id, "MARA")["account"] is None)
+        result = await bridge.run(signals.trade_for_subscription, app.SIGNAL_CTX, bridge, old, 503, "buy")
+        last = mock_state()["orders"][-1]
+        check("it trades in the trading account", result["status"] == "placed" and last["account_number"] == "5QT11111", result)
+        check("... and keeps that account from then on", accounts.get_subscription(user.id, "MARA")["account"] == "5QT11111")
+        await wait_for("MARA", "long")
+        try:
+            accounts.set_subscription_account(user.id, "MARA", "8RA22222")
+            check("a subscription holding shares cannot change account", False)
+        except accounts.AccountError as exc:
+            check("a subscription holding shares cannot change account", "no shares are held" in str(exc), exc)
+    finally:
+        signals.market_session_for = real_session
+
     # ------------------------------------------------------------------ a second person, at the same time
     other = accounts.create_user("second@example.com", "password123", "Ana")
     asked = []
@@ -484,6 +529,39 @@ def part_two():
         check("switching everything back on works", all(a["shown"] for a in menu["accounts"]) and menu["trading_account"] == "5QT11111")
         r = client.get(f"{base}/api/trade/snapshot").json()
         check("both accounts are back on the trade desk", len(r["accounts"]) == 2 and r["trading_account"] == "5QT11111")
+
+        # ---- every ticker subscription runs in an account of its own choice
+        r = client.post(f"{base}/api/admin/tickers", json={"symbol": "SPY", "market": "US"})
+        check("a ticker can be added", r.status_code == 200, r.text[:200])
+        auto = client.get(f"{base}/api/auto").json()
+        check("the auto page offers both accounts with their own money", auto["can_choose_account"] is True and auto["trading_account"] == "5QT11111"
+              and [(a["account_number"], a["available"]) for a in auto["accounts"]] == [("5QT11111", 25000.0), ("8RA22222", 900.0)], auto.get("accounts"))
+        r = client.post(f"{base}/api/auto/SPY", json={"action": "subscribe", "amount": 5000, "account": "8RA22222"})
+        check("the balance of the chosen account is what counts", r.status_code == 400 and "$900.00" in r.json()["detail"] and "...2222" in r.json()["detail"], r.text[:250])
+        r = client.post(f"{base}/api/auto/SPY", json={"action": "subscribe", "amount": 800, "account": "NOPE0000"})
+        check("an unknown account is refused", r.status_code == 400 and "cannot be used" in r.json()["detail"], r.text[:200])
+        r = client.post(f"{base}/api/auto/SPY", json={"action": "subscribe", "amount": 800, "account": "8RA22222"})
+        check("subscribing in the second account works", r.status_code == 200, r.text[:250])
+        auto = client.get(f"{base}/api/auto").json()
+        row = next(t for t in auto["tickers"] if t["symbol"] == "SPY")
+        check("the subscription shows its account", row["subscription"]["account"] == "8RA22222", row["subscription"])
+        check("its money is set aside in that account only", [(a["available"], a["reserved"]) for a in auto["accounts"]] == [(25000.0, 0), (100.0, 800.0)], auto["accounts"])
+        menu = client.post(f"{base}/api/robinhood/accounts", json={"shown": ["5QT11111"]}).json()
+        check("an account a subscription trades in cannot be hidden", menu["accounts"][1]["shown"] is True and menu["accounts"][1]["subscriptions"] == ["SPY"], menu["accounts"][1])
+        client.post(f"{base}/api/robinhood/accounts/trading", json={"account": "8RA22222"})
+        client.post(f"{base}/api/robinhood/accounts/trading", json={"account": "5QT11111"})
+        auto = client.get(f"{base}/api/auto").json()
+        check("changing the trading account does not move a subscription", next(t for t in auto["tickers"] if t["symbol"] == "SPY")["subscription"]["account"] == "8RA22222")
+        r = client.post(f"{base}/api/auto/SPY", json={"action": "account", "account": "5QT11111"})
+        check("a subscription can be moved to another account", r.status_code == 200, r.text[:250])
+        auto = client.get(f"{base}/api/auto").json()
+        check("... and its money moves with it", [(a["available"], a["reserved"]) for a in auto["accounts"]] == [(24200.0, 800.0), (900.0, 0)], auto["accounts"])
+        r = client.post(f"{base}/api/auto/SPY", json={"action": "account", "account": "8RA22222"})
+        r = client.post(f"{base}/api/auto/SPY", json={"action": "amount", "amount": 5000})
+        check("a new size is checked against the subscription's own account", r.status_code == 400 and "...2222" in r.json()["detail"], r.text[:250])
+        r = client.post(f"{base}/api/auto/SPY", json={"action": "unsubscribe"})
+        check("unsubscribing frees the account again", r.status_code == 200 and client.get(f"{base}/api/robinhood/accounts").json()["accounts"][1]["subscriptions"] == [])
+        client.post(f"{base}/api/robinhood/accounts", json={"shown": ["5QT11111", "8RA22222"]})
 
         r = client.post(f"{base}/api/test-order", json={"payload": {"symbol": "SOXL", "side": "buy", "qty": 1}})
         check("a dry-run test order passes", r.json().get("status") == "dry_run", r.text[:250])

@@ -231,10 +231,15 @@ async def trade_for_subscription(ctx: dict[str, Any], bridge, sub: dict[str, Any
 
     walk = ctx["walk"]
     try:
+        # Every subscription trades in the account chosen for it. One made before that choice
+        # existed uses the trading account, and keeps it from now on.
+        account = sub.get("account")
+        if not account:
+            account = await ctx["resolve_account"](bridge.rh)
+            accounts.update_subscription(sub["id"], account=account)
         quote_data = rh_client.result_to_dict(await bridge.rh.call_tool("get_equity_quotes", {"symbols": [symbol]}))
         quote = _quote_from(quote_data, symbol, walk)
         if side == "sell":
-            account = await ctx["resolve_account"](bridge.rh)
             held = _held_shares(rh_client.result_to_dict(await bridge.rh.call_tool(
                 "get_equity_positions", {"account_number": account, "nonzero": True})), symbol, walk)
         else:
@@ -258,7 +263,7 @@ async def trade_for_subscription(ctx: dict[str, Any], bridge, sub: dict[str, Any
         qty = sub["qty"]
         if held is not None and held < qty:
             if held < 1:
-                return {"status": "failed", "detail": f"The {symbol} shares are no longer in the account (sold outside ProfitBridge?)"}
+                return {"status": "failed", "detail": f"The {symbol} shares are no longer in account ...{str(account)[-4:]} (sold outside ProfitBridge?)"}
             qty = math.floor(held)
         if session != "regular_hours" or whole_only:
             qty = math.floor(qty)
@@ -273,7 +278,7 @@ async def trade_for_subscription(ctx: dict[str, Any], bridge, sub: dict[str, Any
     except (orders.SignalError, orders.TemplateError) as exc:
         return {"status": "failed", "detail": str(exc)}
 
-    entry = await ctx["execute_signal"](signal, bridge.tokens, dry_run=False)
+    entry = await ctx["execute_signal"](signal, bridge.tokens, dry_run=False, account=account)
     entry.setdefault("note", f"Signal #{signal_id} for {symbol}")
     ctx["journal"](entry, source="signal", live=True)
     if not entry.get("placed"):
@@ -285,7 +290,7 @@ async def trade_for_subscription(ctx: dict[str, Any], bridge, sub: dict[str, Any
     accounts.update_subscription(sub["id"], state="buying" if side == "buy" else "selling", pending_order=entry.get("db_id"),
                                  last_note=f"{side.upper()} {qty:g} {symbol} sent")
     how = "at market" if session == "regular_hours" else f"limit {payload['limit_price']} in {SESSION_WORDS[session]}"
-    log.info("Signal #%s: %s %g %s %s for this account", signal_id, side.upper(), qty, symbol, how)
+    log.info("Signal #%s: %s %g %s %s in account ...%s", signal_id, side.upper(), qty, symbol, how, str(account)[-4:])
     return {"status": "placed", "detail": f"{side.upper()} {qty:g} {how}", "qty": qty, "order_id": entry.get("db_id")}
 
 

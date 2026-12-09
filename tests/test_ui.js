@@ -216,6 +216,32 @@ function check(name, cond, extra = "") {
   await page.waitForTimeout(2500);
   check("switched on again, the account menu is back", !!(await page.$('select[aria-label="Account"]')));
 
+  // ---- Auto trading: each subscription gets its own account
+  await page.click('a[data-page="auto"]');
+  await page.waitForTimeout(3500);
+  const pick = 'select[aria-label="Account for SOXL"]';
+  check("the subscribe card has an account menu", !!(await page.$(pick)), (await page.textContent("body")).slice(0, 200));
+  check("the menu lists both accounts with their money", /1111 individual · \$25,000\.00 available/.test(await page.textContent(pick)) && /2222 ira roth · \$900\.00 available/.test(await page.textContent(pick)), await page.textContent(pick));
+  await page.selectOption(pick, "8RA22222");
+  await page.waitForTimeout(500);
+  check("the card follows the chosen account's balance", /up to \$900\.00 available/.test(await page.textContent(".tk-card:has-text('SOXL')")), await page.textContent(".tk-card:has-text('SOXL')"));
+  await page.fill(".tk-card:has-text('SOXL') .amount-input", "600");
+  await page.click(".tk-card:has-text('SOXL') button[type=submit]");
+  await page.waitForTimeout(600);
+  check("the confirmation names the account", /account …2222 ira roth/.test(await page.textContent(".modal")), await page.textContent(".modal"));
+  await page.screenshot({ path: "shot-13c-auto-account.png", fullPage: true });
+  await page.click(".modal .btn.primary");
+  await page.waitForTimeout(3500);
+  const subscribed = await page.textContent(".tk-card.following");
+  check("the subscription card shows where it trades", /Trades in account …2222 ira roth/.test(subscribed) && /Change account/.test(subscribed), subscribed.slice(0, 300));
+  await page.screenshot({ path: "shot-13d-auto-subscribed.png", fullPage: true });
+  await page.click('.tk-card.following button:has-text("Unsubscribe")');
+  await page.waitForTimeout(500);
+  await page.click(".modal-foot .btn:not(:has-text('Cancel'))");
+  await page.waitForTimeout(2500);
+  await page.click('a[data-page="robinhood"]');
+  await page.waitForTimeout(2500);
+
   await page.click('.tabs button:has-text("Stock positions")');
   await page.waitForTimeout(2500);
   check("positions load over the new connection", /MARA/.test(await page.textContent("body")));

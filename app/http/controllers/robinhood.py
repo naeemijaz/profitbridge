@@ -424,15 +424,26 @@ async def _account_menu(refresh: bool = False) -> dict[str, Any]:
         items = await _list_accounts(session, refresh=refresh)
     hidden = _hidden_accounts()
     by_login = _rh_uses_login()
+    used = _accounts_in_use(trading)
     return {
-        "accounts": [{**a, "trading": a["account_number"] == trading,
-                      "shown": a["account_number"] == trading or a["account_number"] not in hidden} for a in items],
+        # an account that auto trading runs in is always shown, like the trading account
+        "accounts": [{**a, "trading": a["account_number"] == trading, "subscriptions": used.get(a["account_number"], []),
+                      "shown": a["account_number"] == trading or a["account_number"] in used
+                      or a["account_number"] not in hidden} for a in items],
         "trading_account": trading,
         "method": rh_login.METHOD if by_login else "agentic",
         # Robinhood Agentic decides itself which account trades; with email and password the person does.
         "can_choose_trading": by_login,
         "account_pinned": bool(config.ACCOUNT_NUMBER),
     }
+
+
+def _accounts_in_use(trading: str) -> dict[str, list[str]]:
+    """account -> the tickers whose subscription buys and sells in it."""
+    used: dict[str, list[str]] = {}
+    for sub in accounts.user_subscriptions(accounts.require().id):
+        used.setdefault(str(sub.get("account") or trading), []).append(sub["symbol"])
+    return used
 
 
 @api.get("/robinhood/accounts")
@@ -458,7 +469,8 @@ async def robinhood_accounts_save(request: Request):
     try:
         menu = await _account_menu()
         known = {a["account_number"] for a in menu["accounts"]}
-        hidden = sorted(known - wanted - {menu["trading_account"]})
+        in_use = {a["account_number"] for a in menu["accounts"] if a["subscriptions"]}
+        hidden = sorted(known - wanted - {menu["trading_account"]} - in_use)
         accounts.save_settings({"HIDDEN_ACCOUNTS": hidden})
         log.info("Robinhood accounts shown: %s of %s", len(known) - len(hidden), len(known))
         return await _account_menu()
@@ -480,6 +492,9 @@ async def robinhood_accounts_trading(request: Request):
         menu = await _account_menu(refresh=True)
         if number not in {a["account_number"] for a in menu["accounts"]}:
             raise HTTPException(status_code=400, detail="Unknown account")
+        # Subscriptions keep trading where they are: any that never had an account chosen get
+        # the current trading account written in before the default changes.
+        accounts.pin_subscription_accounts(accounts.require().id, menu["trading_account"])
         try:
             config.update_settings({"ROBINHOOD_ACCOUNT_NUMBER": number})
         except config.SettingsError as exc:

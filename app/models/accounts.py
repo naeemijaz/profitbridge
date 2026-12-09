@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     last_note       TEXT,
     created_at      REAL    NOT NULL,
     updated_at      REAL    NOT NULL,
+    account         TEXT,                       -- broker account this subscription buys and sells in (NULL: not chosen yet)
     UNIQUE(user_id, symbol)
 );
 CREATE INDEX IF NOT EXISTS idx_subs_symbol ON subscriptions(symbol);
@@ -199,6 +200,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "market" not in have:
         # Everything that existed before the Groww update was a US ticker.
         conn.execute("ALTER TABLE tickers ADD COLUMN market TEXT NOT NULL DEFAULT 'US'")
+    have = {row[1] for row in conn.execute("PRAGMA table_info(subscriptions)")}
+    if "account" not in have:
+        # Subscriptions made before an account could be chosen: NULL means "the trading account",
+        # and it is written in the first time the subscription is used.
+        conn.execute("ALTER TABLE subscriptions ADD COLUMN account TEXT")
 
 
 def _run(sql: str, params: tuple | list = ()) -> int:
@@ -669,7 +675,8 @@ def _amount(value: Any, market: str | None = None) -> float:
     return amount
 
 
-def subscribe(user_id: int, symbol: str, amount: Any) -> dict[str, Any]:
+def subscribe(user_id: int, symbol: str, amount: Any, account: str | None = None) -> dict[str, Any]:
+    """`account`: the broker account this subscription buys and sells in."""
     from app import brokers
 
     ticker = get_ticker(symbol)
@@ -682,9 +689,30 @@ def subscribe(user_id: int, symbol: str, amount: Any) -> dict[str, Any]:
     if get_subscription(user_id, symbol):
         raise AccountError(f"You are already subscribed to {symbol}")
     now = time.time()
-    _run("INSERT INTO subscriptions (user_id, symbol, capital_start, capital, cash_left, created_at, updated_at)"
-         " VALUES (?,?,?,?,?,?,?)", (user_id, symbol, amount, amount, amount, now, now))
+    _run("INSERT INTO subscriptions (user_id, symbol, capital_start, capital, cash_left, created_at, updated_at, account)"
+         " VALUES (?,?,?,?,?,?,?,?)", (user_id, symbol, amount, amount, amount, now, now, account or None))
     return get_subscription(user_id, symbol) or {}
+
+
+def set_subscription_account(user_id: int, symbol: str, account: str) -> dict[str, Any]:
+    """Move a subscription to another broker account. Only while it holds nothing."""
+    sub = get_subscription(user_id, symbol)
+    if not sub:
+        raise AccountError(f"You are not subscribed to {symbol}")
+    if sub["state"] != "flat":
+        raise AccountError("The account can be changed only while no shares are held (after a sell)")
+    _run("UPDATE subscriptions SET account = ?, updated_at = ? WHERE id = ?", (account, time.time(), sub["id"]))
+    return get_subscription(user_id, symbol) or {}
+
+
+def pin_subscription_accounts(user_id: int, account: str) -> int:
+    """Subscriptions that never had an account chosen get `account` written in, so they stay
+    where they have been trading when the person's default trading account changes."""
+    rows = _rows("SELECT id FROM subscriptions WHERE user_id = ? AND (account IS NULL OR account = '')", (user_id,))
+    if rows:
+        _run("UPDATE subscriptions SET account = ?, updated_at = ? WHERE user_id = ? AND (account IS NULL OR account = '')",
+             (account, time.time(), user_id))
+    return len(rows)
 
 
 def change_amount(user_id: int, symbol: str, amount: Any) -> dict[str, Any]:
@@ -715,7 +743,7 @@ def unsubscribe(user_id: int, symbol: str, keep_shares: bool = False) -> None:
 
 
 def update_subscription(sub_id: int, **fields: Any) -> None:
-    allowed = {"capital", "cash_left", "qty", "cost", "state", "pending_order", "realized", "trades", "wins", "last_note"}
+    allowed = {"capital", "cash_left", "qty", "cost", "state", "pending_order", "realized", "trades", "wins", "last_note", "account"}
     sets = [f"{k} = ?" for k in fields if k in allowed]
     if sets:
         _run(f"UPDATE subscriptions SET {', '.join(sets)}, updated_at = ? WHERE id = ?",

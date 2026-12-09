@@ -490,6 +490,10 @@ pre.json { margin: 0; padding: 14px 16px; background: var(--surface-2); border: 
 .log-line .m { color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
 .log-line.activity { grid-template-columns: 148px 86px minmax(0, 1fr); font-family: var(--sans); font-size: 13.5px; }
 .switch input:disabled + span { opacity: .6; cursor: default; }
+.tk-account { display: flex; flex-direction: column; gap: 6px; }
+.tk-account select { width: 100%; }
+.tk-acct { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.tk-acct svg { width: 15px; height: 15px; color: var(--accent); flex-shrink: 0; }
 .acct-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; }
 .acct-row { display: flex; align-items: center; gap: 14px; padding: 13px 16px; flex-wrap: wrap; }
 .acct-row + .acct-row { border-top: 1px solid var(--border); }

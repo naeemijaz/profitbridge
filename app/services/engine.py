@@ -262,8 +262,11 @@ def _session_source(tokens):
     return rh_client.SharedSession(tokens), True
 
 
-async def execute_signal(signal: orders.Signal, tokens, *, dry_run: bool) -> dict[str, Any]:
+async def execute_signal(signal: orders.Signal, tokens, *, dry_run: bool, account: str | None = None) -> dict[str, Any]:
     """Build the tool call and (unless dry_run) send it. Returns the journal entry.
+
+    `account`: the broker account the order goes to. Left out, it is the person's trading
+    account. A ticker subscription passes the account that was chosen for it.
 
     Dry run also talks to the broker, but only with read-only tools (tool list,
     accounts, option lookup), so the arguments are checked against the real schema.
@@ -280,7 +283,10 @@ async def execute_signal(signal: orders.Signal, tokens, *, dry_run: bool) -> dic
             )
 
         async with rh.use() as session:
-            account = await resolve_account_number(session) if orders.needs_account(templates, signal.asset) else None
+            if not orders.needs_account(templates, signal.asset):
+                account = None
+            elif not account:
+                account = await resolve_account_number(session)
             if orders.needs_option_lookup(signal, templates):
                 signal.extra["option_id"] = await resolve_option_id(session, signal)
                 entry["option_id"] = signal.extra["option_id"]

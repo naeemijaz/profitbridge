@@ -16,21 +16,61 @@ from app.models import accounts
 from app.brokers.robinhood import LoginRequired
 from app.services import orders
 from app.services import signals
-from app.http.kernel import _bridge, _call, _ctx, _json, _norm_portfolio, _norm_positions, _token_info, api
+from app.http.kernel import (
+    _bridge, _call, _ctx, _json, _list_accounts, _norm_portfolio, _norm_positions, _rh_uses_login, _shown_accounts,
+    _token_info, api,
+)
 
 log = logging.getLogger("dashboard")
 
 
 
 # ============================================================================= auto trading (every person)
-async def _room(skip_symbol: str | None = None, symbols: list[str] | None = None) -> dict[str, Any]:
-    """Money and positions in the person's Robinhood trading account, for subscription checks.
+async def _choices() -> tuple[str, list[dict[str, Any]]]:
+    """(the trading account, the accounts a subscription may run in).
 
-    available = buying power − cash already promised to the person's other subscriptions.
+    Robinhood with email and password can trade every account of the login, so every account
+    the person shows on the Robinhood page can be chosen. Robinhood Agentic and Groww trade one
+    account, so that one is the only choice.
+    """
+    rh = _bridge().rh
+    trading = await _ctx["resolve_account"](rh)
+    items = await _list_accounts(rh)
+    if _rh_uses_login():
+        usable = _shown_accounts(items, trading)
+    else:
+        usable = [a for a in items if a["account_number"] == trading]
+    if not usable:
+        usable = [{"account_number": trading, "type": None, "nickname": None, "tradable": True}]
+    return trading, usable
+
+
+def _sub_account(sub: dict[str, Any] | None, trading: str) -> str:
+    """The account a subscription trades in (the trading account when none was chosen yet)."""
+    return str((sub or {}).get("account") or trading)
+
+
+async def _pick_account(wanted: Any) -> tuple[str, str]:
+    """(the account asked for, the trading account). Raises when it cannot be used."""
+    trading, usable = await _choices()
+    wanted = str(wanted or "").strip() or trading
+    if wanted not in {a["account_number"] for a in usable}:
+        raise HTTPException(status_code=400, detail="That account cannot be used for a subscription. "
+                                                    "Choose one of the accounts shown on the Robinhood page.")
+    return wanted, trading
+
+
+async def _room(skip_symbol: str | None = None, symbols: list[str] | None = None, account: str | None = None,
+                trading: str | None = None) -> dict[str, Any]:
+    """Money and positions in one broker account of the person, for subscription checks.
+
+    available = buying power − cash already promised to the person's other subscriptions
+    in that same account.
     """
     me = accounts.require()
     rh = _bridge().rh
-    account = await _ctx["resolve_account"](rh)
+    trading = trading or await _ctx["resolve_account"](rh)
+    account = account or trading
     calls = [_call(rh, "get_portfolio", {"account_number": account}),
              _call(rh, "get_equity_positions", {"account_number": account, "nonzero": True})]
     if symbols:
@@ -44,7 +84,8 @@ async def _room(skip_symbol: str | None = None, symbols: list[str] | None = None
     if buying_power is None:
         raise HTTPException(status_code=502, detail=f"{label} did not report your buying power. Try again in a moment.")
     held = {} if positions.get("is_error") else {p["symbol"].upper(): p["quantity"] for p in _norm_positions(positions) if p["quantity"] > 0}
-    reserved = round(sum(x["cash_left"] for x in accounts.user_subscriptions(me.id) if x["symbol"] != skip_symbol), 2)
+    reserved = round(sum(x["cash_left"] for x in accounts.user_subscriptions(me.id)
+                         if x["symbol"] != skip_symbol and _sub_account(x, trading) == account), 2)
     prices: dict[str, float] = {}
     if symbols and len(results) > 2:
         session = signals.market_session_for(brokers.market())
@@ -76,9 +117,21 @@ async def auto_view():
     connected = _token_info()["logged_in"] and not _bridge().login_problem
     room: dict[str, Any] | None = None
     room_error = None
+    trading: str | None = None
+    choices: list[dict[str, Any]] = []
+    rooms: dict[str, dict[str, Any]] = {}
     if connected:
         try:
-            room = await _room(symbols=[r["symbol"] for r in rows] or None)
+            trading, choices = await _choices()
+            symbols = [r["symbol"] for r in rows] or None
+            room = await _room(symbols=symbols, account=trading, trading=trading)
+            rooms[trading] = room
+            # the other accounts a subscription can run in: their own balance and positions
+            others = [a["account_number"] for a in choices if a["account_number"] != trading]
+            found = await asyncio.gather(*(_room(account=number, trading=trading) for number in others), return_exceptions=True)
+            for number, item in zip(others, found):
+                if isinstance(item, dict):
+                    rooms[number] = item
         except HTTPException as exc:
             room_error = exc.detail
         except Exception as exc:  # noqa: BLE001
@@ -92,7 +145,15 @@ async def auto_view():
         r["price"] = price
         r["min_amount"] = _min_amount(price)
         r["held_in_robinhood"] = (room or {}).get("held", {}).get(r["symbol"])
-    return {"tickers": rows, "buffer": accounts.reinvest_buffer(), "paused": config.TRADING_PAUSED, "connected": connected,
+        r["held_by_account"] = {number: item["held"][r["symbol"]] for number, item in rooms.items() if item["held"].get(r["symbol"])}
+        if r["subscription"] and trading:
+            r["subscription"]["account"] = _sub_account(r["subscription"], trading)
+    account_rows = [{"account_number": a["account_number"], "type": a.get("type"), "nickname": a.get("nickname"),
+                     "trading": a["account_number"] == trading,
+                     "available": rooms.get(a["account_number"], {}).get("available"),
+                     "buying_power": rooms.get(a["account_number"], {}).get("buying_power"),
+                     "reserved": rooms.get(a["account_number"], {}).get("reserved")} for a in choices]
+    return {"accounts": account_rows, "trading_account": trading, "can_choose_account": len(account_rows) > 1,"tickers": rows, "buffer": accounts.reinvest_buffer(), "paused": config.TRADING_PAUSED, "connected": connected,
             "session": signals.market_session_for(market), "history": accounts.user_signal_results(me.id, 15),
             "min": accounts.min_invest(), **brokers.public_info(),
             "available": (room or {}).get("available"), "buying_power": (room or {}).get("buying_power"),
@@ -107,8 +168,10 @@ def _parse_amount(value: Any) -> float:
                             detail=f"Enter the amount, for example {brokers.symbol()}5000") from None
 
 
-async def _check_room(symbol: str, amount: float, *, changing: dict[str, Any] | None = None) -> None:
-    """All checks before money is promised to a subscription. Raises HTTPException with a plain message."""
+async def _check_room(symbol: str, amount: float, *, changing: dict[str, Any] | None = None, account: str | None = None,
+                      trading: str | None = None, moving: bool = False) -> None:
+    """All checks before money is promised to a subscription in `account`. Raises HTTPException
+    with a plain message. `moving`: an existing subscription is moved to this account."""
     label, sign = brokers.broker_label(), brokers.symbol()
     smallest = accounts.min_invest()
     if not _token_info()["logged_in"] or _bridge().login_problem:
@@ -116,20 +179,21 @@ async def _check_room(symbol: str, amount: float, *, changing: dict[str, Any] | 
     if amount < smallest:
         raise HTTPException(status_code=400, detail=f"The minimum subscription is {sign}{smallest:,.0f}.")
     try:
-        room = await _room(skip_symbol=symbol if changing else None, symbols=[symbol])
+        room = await _room(skip_symbol=symbol if changing else None, symbols=[symbol], account=account, trading=trading)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Could not check your {label} balance: {_ctx['leaf'](exc)}") from None
     held = room["held"].get(symbol)
-    if held and not changing:
-        raise HTTPException(status_code=400, detail=f"You already have an open {symbol} position in {label} ({held:g} shares). "
+    where = f"{label} account ...{str(room['account'])[-4:]}"
+    if held and (moving or not changing):
+        raise HTTPException(status_code=400, detail=f"You already have an open {symbol} position in your {where} ({held:g} shares). "
                                                     f"Please close the open position to subscribe.")
     if amount > room["available"]:
         promised = (f" ({sign}{room['reserved']:,.2f} of your {sign}{room['buying_power']:,.2f} is already set aside "
                     "for your other subscriptions)") if room["reserved"] else ""
         raise HTTPException(status_code=400, detail=f"Only {sign}{room['available']:,.2f} is available to trade in your "
-                                                    f"{label} account{promised}. Please add balance or reduce the subscription size.")
+                                                    f"{where}{promised}. Please add balance or reduce the subscription size.")
     price = room["prices"].get(symbol)
     if price and amount * (1 - accounts.reinvest_buffer()) < price:
         raise HTTPException(status_code=400, detail=f"{sign}{amount:,.2f} is not enough for one share of {symbol} "
@@ -147,17 +211,32 @@ async def auto_change(symbol: str, request: Request):
             amount = _parse_amount(body.get("amount"))
             if accounts.get_subscription(me.id, symbol):
                 raise accounts.AccountError(f"You are already subscribed to {symbol}")
-            await _check_room(symbol, amount)
-            sub = accounts.subscribe(me.id, symbol, amount)
-            log.info("Subscribed to %s with %s", symbol, brokers.money(sub["capital_start"]))
+            if not _token_info()["logged_in"] or _bridge().login_problem:
+                raise HTTPException(status_code=400, detail=f"Connect your {brokers.broker_label()} account first, then subscribe.")
+            account, trading = await _pick_account(body.get("account"))
+            await _check_room(symbol, amount, account=account, trading=trading)
+            sub = accounts.subscribe(me.id, symbol, amount, account)
+            log.info("Subscribed to %s with %s in account ...%s", symbol, brokers.money(sub["capital_start"]), account[-4:])
         elif action == "amount":
             amount = _parse_amount(body.get("amount"))
             current = accounts.get_subscription(me.id, symbol)
             if not current:
                 raise accounts.AccountError(f"You are not subscribed to {symbol}")
-            await _check_room(symbol, amount, changing=current)
+            await _check_room(symbol, amount, changing=current, account=current.get("account") or None)
             sub = accounts.change_amount(me.id, symbol, amount)
             log.info("Subscription size for %s changed to %s", symbol, brokers.money(sub["capital_start"]))
+        elif action == "account":
+            # move the subscription to another account: only while it holds nothing
+            current = accounts.get_subscription(me.id, symbol)
+            if not current:
+                raise accounts.AccountError(f"You are not subscribed to {symbol}")
+            if current["state"] != "flat":
+                raise accounts.AccountError("The account can be changed only while no shares are held (after a sell)")
+            account, trading = await _pick_account(body.get("account"))
+            if account != _sub_account(current, trading):
+                await _check_room(symbol, current["capital"], changing=current, account=account, trading=trading, moving=True)
+            accounts.set_subscription_account(me.id, symbol, account)
+            log.info("%s subscription moved to account ...%s", symbol, account[-4:])
         elif action in ("pause", "resume"):
             accounts.set_subscription_active(me.id, symbol, action == "resume")
             log.info("%s subscription %s", symbol, "resumed" if action == "resume" else "paused")
@@ -192,10 +271,12 @@ async def auto_close_position(symbol: str, request: Request):
         raise HTTPException(status_code=400, detail=f"Your {symbol} subscription holds these shares. It sells them on the next sell signal.")
     rh = _bridge().rh
     try:
-        account = await _ctx["resolve_account"](rh)
+        account, _ = await _pick_account(body.get("account"))     # the account the person wants to subscribe in
         positions, quote = await asyncio.gather(
             _call(rh, "get_equity_positions", {"account_number": account, "nonzero": True}),
             _call(rh, "get_equity_quotes", {"symbols": [symbol]}))
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502,
                             detail=f"Could not read {brokers.broker_label()}: {_ctx['leaf'](exc)}") from None
@@ -230,7 +311,7 @@ async def auto_close_position(symbol: str, request: Request):
     except (orders.SignalError, orders.TemplateError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     log.warning("Closing the %s position from Auto trading: SELL %g with a %s", symbol, payload["qty"], how)
-    entry = await _ctx["execute_signal"](signal, _bridge().tokens, dry_run=False)
+    entry = await _ctx["execute_signal"](signal, _bridge().tokens, dry_run=False, account=account)
     _ctx["journal"](entry, source="manual", live=True)
     if not entry.get("placed"):
         reason = entry.get("error") or entry.get("note") or f"{brokers.broker_label()} did not accept the order"
