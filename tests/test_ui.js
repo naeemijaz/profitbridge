@@ -195,6 +195,27 @@ function check(name, cond, extra = "") {
   check("the three Agentic-only tabs are hidden", hiddenTabs.sort().join(",") === "approvals,realized_pnl,trade_history", hiddenTabs.join(","));
   await page.screenshot({ path: "shot-13-robinhood-connected.png", fullPage: true });
 
+  // ---- the account menu
+  await page.click('.tabs button:has-text("Accounts")');
+  await page.waitForTimeout(2500);
+  check("the Accounts tab lists both accounts with a switch each", (await page.$$(".acct-row")).length === 2 && (await page.$$(".acct-row .switch input")).length === 2);
+  check("the trading account's switch is locked on", await page.$eval(".acct-row .switch input", (el) => el.checked && el.disabled));
+  await page.click(".acct-row:nth-child(2) .switch");
+  await page.waitForTimeout(1500);
+  check("switching an account off is saved", /1 of 2 accounts shown/.test(await page.textContent("body")), (await page.textContent(".card-body")).slice(-120));
+  await page.screenshot({ path: "shot-13b-robinhood-accounts.png", fullPage: true });
+  await page.click('.tabs button:has-text("Portfolio")');
+  await page.waitForTimeout(2500);
+  check("with one account shown there is no account menu on the data tabs", !(await page.$('select[aria-label="Account"]')));
+  await page.click('.tabs button:has-text("Accounts")');
+  await page.waitForTimeout(2000);
+  check("the choice is remembered", await page.$eval(".acct-row:nth-child(2) .switch input", (el) => !el.checked));
+  await page.click(".acct-row:nth-child(2) .switch");
+  await page.waitForTimeout(1500);
+  await page.click('.tabs button:has-text("Portfolio")');
+  await page.waitForTimeout(2500);
+  check("switched on again, the account menu is back", !!(await page.$('select[aria-label="Account"]')));
+
   await page.click('.tabs button:has-text("Stock positions")');
   await page.waitForTimeout(2500);
   check("positions load over the new connection", /MARA/.test(await page.textContent("body")));

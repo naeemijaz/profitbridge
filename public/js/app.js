@@ -2229,6 +2229,7 @@
       stopTimers();
       addTimer(pulseTick, 2000);
       if (id === "connection") return showConnection(body);
+      if (id === "accounts") return showAccounts(body);
       return showData(body, id, tabs.find((t) => t[0] === id)[1]);
     }
     for (const [id, label] of tabs) tabBar.appendChild(h("button", { dataset: { tab: id }, onclick: () => show(id) }, label));
@@ -2368,6 +2369,73 @@
     if (s.signin && ["working", "approve", "code"].includes(s.signin.state)) openSignIn(s.signin);
     else if (s.login && (s.login.state === "waiting" || s.login.state === "starting")) { renderLoginBox(s.login); pollLogin(); }
     else if (s.login && s.login.state === "error") renderLoginBox(s.login);
+  }
+
+  // The Accounts tab: every account of the Robinhood login, with a switch for each one.
+  // Switched off = ProfitBridge leaves it out everywhere (account pickers, Trade page, the
+  // data tabs). The account itself stays connected at Robinhood; nothing is disconnected.
+  async function showAccounts(body, refresh) {
+    put(clear(body), loadingBox("Loading your accounts from Robinhood…"));
+    let menu;
+    try { menu = await api(`/api/robinhood/accounts${refresh ? "?refresh=true" : ""}`); }
+    catch (e) {
+      put(clear(body), errorBox(e), e.data && e.data.login_required ? h("a", { class: "btn primary", href: "/robinhood", onclick: () => { state.rhTab = "connection"; } }, "Go to connection") : null);
+      return;
+    }
+    if (state.rhTab !== "accounts") return;
+    const typeText = (a) => (a.nickname || (a.type ? String(a.type).replace(/_/g, " ") : "account"));
+    const countLine = h("div", { class: "small muted" });
+    const paintCount = () => {
+      const shown = menu.accounts.filter((a) => a.shown).length;
+      countLine.textContent = `${shown} of ${menu.accounts.length} account${menu.accounts.length === 1 ? "" : "s"} shown in ProfitBridge`;
+    };
+
+    async function save(input) {
+      const shown = menu.accounts.filter((a) => a.shown).map((a) => a.account_number);
+      try {
+        menu = await api("/api/robinhood/accounts", { method: "POST", body: { shown } });
+        if (getViewAccount() && !shown.includes(getViewAccount())) setViewAccount("");   // the hidden one was being viewed
+        toast("Saved");
+        paintCount();
+      } catch (ex) { toast(ex.message, "error"); if (input) showAccounts(body); }
+    }
+
+    async function trade(a) {
+      const ok = await confirmModal({ title: `Trade with …${String(a.account_number).slice(-4)}?`,
+        text: `From now on every order (alerts, auto trading, the Trade page) goes to your ${typeText(a)} account …${String(a.account_number).slice(-4)}, and the dashboard shows that account. If auto trading is holding shares in the current account, sell or unsubscribe first: those shares stay where they are.`,
+        confirmLabel: "Use this account" });
+      if (!ok) return;
+      try {
+        await api("/api/robinhood/accounts/trading", { method: "POST", body: { account: a.account_number } });
+        setViewAccount("");
+        toast(`Orders now go to …${String(a.account_number).slice(-4)}`);
+        updateStatus();
+        showAccounts(body);
+      } catch (ex) { toast(ex.message, "error", 7000); }
+    }
+
+    const rows = menu.accounts.map((a) => {
+      const sw = switchInput(a.shown, (on, input) => { a.shown = on; save(input); }, `Show account ending ${String(a.account_number).slice(-4)}`);
+      if (a.trading) { sw.querySelector("input").disabled = true; sw.title = "The trading account is always shown"; }
+      return h("div", { class: "acct-row" },
+        sw,
+        h("div", { class: "grow" },
+          h("div", { class: "acct-name" }, h("span", { class: "mono" }, `…${String(a.account_number).slice(-4)}`), " ", typeText(a),
+            a.trading ? h("span", { class: "badge tone-green" }, "Trading account") : null),
+          h("div", { class: "small muted" }, a.trading ? "Orders go here. Always shown."
+            : menu.can_choose_trading ? "View only until you choose it for trading." : "View only. Robinhood lets the agent trade one account.")),
+        !a.trading && menu.can_choose_trading
+          ? h("button", { class: "btn sm", onclick: () => trade(a) }, "Trade with this account") : null);
+    });
+    paintCount();
+
+    put(clear(body), card("Accounts", "Switch on the accounts you want to work with",
+      h("div", { class: "card-body" },
+        h("p", { class: "small muted", style: { marginTop: "0" } },
+          "Every account of your Robinhood login is listed here. An account that is switched off stays connected at Robinhood, but ProfitBridge leaves it out: it is not in any account menu, on the Trade page or in the tabs of this page."),
+        h("div", { class: "acct-list" }, rows),
+        h("div", { class: "flex wrap mt-16", style: { justifyContent: "space-between" } }, countLine,
+          h("button", { class: "btn sm", onclick: () => showAccounts(body, true) }, icon("refresh"), "Read again from Robinhood")))));
   }
 
   async function showData(body, kind, label, tabKey = "rhTab") {

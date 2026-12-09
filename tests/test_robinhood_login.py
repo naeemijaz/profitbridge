@@ -458,6 +458,33 @@ def part_two():
         check("the tools list is this connection's own", any(t["name"] == "place_equity_order" for t in r["items"]) and len(r["items"]) < 40, len(r["items"]))
         check("reloading tools needs no network", client.post(f"{base}/api/tools/refresh").json()["count"] == len(r["items"]))
 
+        # ---- the account menu: choose which accounts ProfitBridge shows
+        menu = client.get(f"{base}/api/robinhood/accounts").json()
+        check("the account menu lists every account, all shown at first", [(a["account_number"], a["shown"], a["trading"]) for a in menu["accounts"]]
+              == [("5QT11111", True, True), ("8RA22222", True, False)] and menu["can_choose_trading"] is True, menu)
+        menu = client.post(f"{base}/api/robinhood/accounts", json={"shown": ["5QT11111"]}).json()
+        check("an account can be switched off", [a["shown"] for a in menu["accounts"]] == [True, False], menu)
+        r = client.get(f"{base}/api/trade/snapshot").json()
+        check("a hidden account is gone from the trade desk", [a["account_number"] for a in r["accounts"]] == ["5QT11111"], r.get("accounts"))
+        check("... and from the account menus of the data tabs", [a["account_number"] for a in client.get(f"{base}/api/trade/accounts").json()["accounts"]] == ["5QT11111"])
+        check("a hidden account cannot be opened by its number", client.get(f"{base}/api/trade/snapshot?account=8RA22222").status_code == 400)
+        check("... nor its data", client.get(f"{base}/api/robinhood/data/portfolio?account=8RA22222").status_code == 400)
+        menu = client.post(f"{base}/api/robinhood/accounts", json={"shown": []}).json()
+        check("the trading account cannot be switched off", menu["accounts"][0]["shown"] is True and menu["accounts"][1]["shown"] is False)
+        check("the account is still connected at Robinhood (only hidden here)", len(menu["accounts"]) == 2)
+        r = client.post(f"{base}/api/robinhood/accounts/trading", json={"account": "NOPE0000"})
+        check("an unknown account cannot become the trading account", r.status_code == 400)
+        menu = client.post(f"{base}/api/robinhood/accounts/trading", json={"account": "8RA22222"}).json()
+        check("another account can be chosen for trading, and is shown again", menu["trading_account"] == "8RA22222"
+              and [(a["trading"], a["shown"]) for a in menu["accounts"]] == [(False, True), (True, True)], menu)
+        r = client.get(f"{base}/api/portfolio?range=1d&refresh=true").json()
+        check("the dashboard follows the chosen trading account", r["live"]["account"] == "8RA22222" and r["live"]["buying_power"] == 900.0, r.get("live"))
+        client.post(f"{base}/api/robinhood/accounts/trading", json={"account": "5QT11111"})
+        menu = client.post(f"{base}/api/robinhood/accounts", json={"shown": ["5QT11111", "8RA22222"]}).json()
+        check("switching everything back on works", all(a["shown"] for a in menu["accounts"]) and menu["trading_account"] == "5QT11111")
+        r = client.get(f"{base}/api/trade/snapshot").json()
+        check("both accounts are back on the trade desk", len(r["accounts"]) == 2 and r["trading_account"] == "5QT11111")
+
         r = client.post(f"{base}/api/test-order", json={"payload": {"symbol": "SOXL", "side": "buy", "qty": 1}})
         check("a dry-run test order passes", r.json().get("status") == "dry_run", r.text[:250])
         r = client.post(f"{base}/api/test-order", json={"payload": {"symbol": "SOXL", "side": "buy", "qty": 1}, "live": True,

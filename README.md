@@ -629,6 +629,8 @@ Everything but Connection is read-only. Orders are placed on NSE or BSE in the C
 
 Connect, log in again, refresh the token, disconnect. Live read-only account data: accounts, portfolio, positions, Robinhood's own order history, pending approvals.
 
+**Choosing which accounts to show.** The **Accounts** tab lists every account of the Robinhood login with a switch each. An account that is switched off stays connected at Robinhood, but ProfitBridge leaves it out: it is not in any account menu, on the Trade page or in the data tabs, and it cannot be opened by its number. The trading account is always shown. With the email and password connection the same tab has **Trade with this account**, which moves all orders and the dashboard to that account (the same as putting its number in Settings → Trading account). The choice is saved per person (`HIDDEN_ACCOUNTS` in that person's settings).
+
 **Log in again is safe.** The new sign-in runs on a copy of the login file (`robinhood_auth.signin.json`, deleted afterwards). The current login keeps placing orders until the new one has really succeeded; an abandoned, timed-out (10 minutes) or failed sign-in leaves it exactly as it was.
 
 ### Portfolio numbers on the dashboard

@@ -325,10 +325,24 @@ async def _list_accounts(session, refresh: bool = False) -> list[dict[str, Any]]
     return list(items.values())
 
 
+def _hidden_accounts() -> set[str]:
+    """Accounts this person unticked on the Robinhood page. They stay connected at the broker;
+    ProfitBridge just does not show them or offer them anywhere."""
+    raw = accounts.settings().get("HIDDEN_ACCOUNTS")
+    return {str(number) for number in raw} if isinstance(raw, list) else set()
+
+
+def _shown_accounts(items: list[dict[str, Any]], trading: str | None) -> list[dict[str, Any]]:
+    """The accounts the person wants to see. The trading account is always one of them."""
+    hidden = _hidden_accounts()
+    return [a for a in items if a["account_number"] == trading or a["account_number"] not in hidden]
+
+
 async def _view_account(session, requested: str | None) -> tuple[str, str, list[dict[str, Any]]]:
-    """Returns (account to show, account that trades, all accounts). Only known accounts are accepted."""
+    """Returns (account to show, account that trades, the accounts the person wants to see).
+    Only known accounts that are not hidden are accepted."""
     trading = await _ctx["resolve_account"](session)
-    accounts = await _list_accounts(session)
+    accounts = _shown_accounts(await _list_accounts(session), trading)
     requested = (requested or "").strip()
     if requested and requested != trading:
         if requested not in {a["account_number"] for a in accounts}:

@@ -47,7 +47,7 @@ GETS = [
     "/api/settings/secret", "/api/templates", "/api/broker", "/api/tunnel",
     "/api/alerts", "/api/alerts/export.csv", "/api/orders", "/api/orders/export.csv",
     "/api/logs", "/api/logs/export.txt",
-    "/api/groww/status", "/api/robinhood/status", "/api/tools", "/api/trade/accounts",
+    "/api/groww/status", "/api/robinhood/status", "/api/tools", "/api/trade/accounts", "/api/robinhood/accounts",
     "/api/trade/snapshot", "/api/trade/quote?symbol=RELIANCE", "/api/portfolio?range=1d", "/api/auto",
     "/api/admin/users", "/api/admin/tickers", "/api/admin/signals", "/api/admin/signal-secret",
     "/api/robinhood/data/accounts", "/api/robinhood/data/portfolio", "/api/robinhood/data/positions",

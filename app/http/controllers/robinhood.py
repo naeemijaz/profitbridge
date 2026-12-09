@@ -27,7 +27,8 @@ from app.brokers import robinhood_login as rh_login
 from app.services import orders
 from app.http.kernel import (
     _account_number, _accounts_cache, _bridge, _ctx, _error_response, _forget_broker_caches, _json, _list_accounts,
-    _pf, _rh_token_info, _rh_uses_login, _saved_tools, _switch_country, _view_account, api, router,
+    _hidden_accounts, _pf, _rh_token_info, _rh_uses_login, _saved_tools, _shown_accounts, _switch_country,
+    _view_account, api, router,
 )
 
 log = logging.getLogger("dashboard")
@@ -413,7 +414,85 @@ async def trade_accounts(refresh: bool = False):
         raise
     except Exception as exc:
         return _error_response(exc)
-    return {"accounts": accounts, "trading_account": trading}
+    return {"accounts": _shown_accounts(accounts, trading), "trading_account": trading}
+
+
+# ----------------------------------------------------------------------------- which accounts to show
+async def _account_menu(refresh: bool = False) -> dict[str, Any]:
+    async with _bridge().rh.use() as session:
+        trading = await _ctx["resolve_account"](session)
+        items = await _list_accounts(session, refresh=refresh)
+    hidden = _hidden_accounts()
+    by_login = _rh_uses_login()
+    return {
+        "accounts": [{**a, "trading": a["account_number"] == trading,
+                      "shown": a["account_number"] == trading or a["account_number"] not in hidden} for a in items],
+        "trading_account": trading,
+        "method": rh_login.METHOD if by_login else "agentic",
+        # Robinhood Agentic decides itself which account trades; with email and password the person does.
+        "can_choose_trading": by_login,
+        "account_pinned": bool(config.ACCOUNT_NUMBER),
+    }
+
+
+@api.get("/robinhood/accounts")
+async def robinhood_accounts(refresh: bool = False):
+    """Every account of this Robinhood login, with whether ProfitBridge shows it."""
+    try:
+        return await _account_menu(refresh)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return _error_response(exc)
+
+
+@api.post("/robinhood/accounts")
+async def robinhood_accounts_save(request: Request):
+    """Save which accounts are shown. Body: {"shown": ["5QY...", ...]}. Hidden accounts stay
+    connected at Robinhood; they are only left out of ProfitBridge. The trading account is always shown."""
+    body = await _json(request)
+    shown = body.get("shown")
+    if not isinstance(shown, list) or len(shown) > 50:
+        raise HTTPException(status_code=400, detail="shown must be a list of account numbers")
+    wanted = {str(number) for number in shown}
+    try:
+        menu = await _account_menu()
+        known = {a["account_number"] for a in menu["accounts"]}
+        hidden = sorted(known - wanted - {menu["trading_account"]})
+        accounts.save_settings({"HIDDEN_ACCOUNTS": hidden})
+        log.info("Robinhood accounts shown: %s of %s", len(known) - len(hidden), len(known))
+        return await _account_menu()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return _error_response(exc)
+
+
+@api.post("/robinhood/accounts/trading")
+async def robinhood_accounts_trading(request: Request):
+    """Choose the account orders go to (email and password connection only)."""
+    body = await _json(request)
+    number = str(body.get("account") or "").strip()
+    if not _rh_uses_login():
+        raise HTTPException(status_code=400, detail="With Robinhood Agentic, Robinhood decides which account trades. "
+                                                    "Connect with email and password to choose.")
+    try:
+        menu = await _account_menu(refresh=True)
+        if number not in {a["account_number"] for a in menu["accounts"]}:
+            raise HTTPException(status_code=400, detail="Unknown account")
+        try:
+            config.update_settings({"ROBINHOOD_ACCOUNT_NUMBER": number})
+        except config.SettingsError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        accounts.save_settings({"HIDDEN_ACCOUNTS": sorted(_hidden_accounts() - {number})})
+        _ctx["account_cache"].clear()
+        _pf.update(at=0.0, live=None, trades=None, error=None)
+        log.warning("Trading account changed to ...%s from the Robinhood page", number[-4:])
+        return await _account_menu()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return _error_response(exc)
 
 
 # kind -> (tool, needs account, extra arguments)
