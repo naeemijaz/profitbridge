@@ -4237,10 +4237,10 @@
         { label: "Broker", render: (u) => [h("span", { class: `badge ${u.broker_connected ? "tone-green" : "tone-gray"}` }, u.broker_connected ? `${u.broker_label} connected` : "Not connected"),
           u.subscriptions ? h("div", { class: "sub" }, `${u.subscriptions} subscription${u.subscriptions === 1 ? "" : "s"}`) : null] },
         { label: "Status", render: (u) => h("span", { class: `badge ${u.disabled ? "tone-red" : "tone-green"}` }, u.disabled ? "Turned off" : "Active") },
-        { label: "Joined", render: (u) => fmtTime(u.created_at) },
-        { label: "Last seen", render: (u) => [u.last_seen_at ? rel(u.last_seen_at) : (u.last_login_at ? rel(u.last_login_at) : "Never"),
+        { label: "Joined", render: (u) => h("span", { class: "nowrap" }, fmtTime(u.created_at)) },
+        { label: "Last seen", cls: "nowrap", render: (u) => [u.last_seen_at ? rel(u.last_seen_at) : (u.last_login_at ? rel(u.last_login_at) : "Never"),
           u.last_ip ? h("div", { class: "sub mono" }, u.last_ip) : null] },
-        { label: "", cls: "num", render: (u) => h("div", { class: "btn-row", style: { justifyContent: "flex-end" }, onclick: (e) => e.stopPropagation() },
+        { label: "", cls: "num", render: (u) => h("div", { class: "btn-row user-actions", onclick: (e) => e.stopPropagation() },
           h("button", { class: "btn sm", onclick: () => open(u) }, icon("eye"), "Details"),
           u.id === d.me ? h("span", { class: "muted small" }, "This is you") : [
           h("button", { class: "btn sm", onclick: async () => {
@@ -4346,7 +4346,7 @@
         { label: "Order", render: (x) => [sideCell(x.side), ` ${num(x.qty)} ${x.symbol || ""}`] },
         { label: "From", render: (x) => x.source },
         { label: "Kind", render: (x) => h("span", { class: `badge ${x.live ? "tone-indigo" : "tone-gray"}` }, x.live ? "Live" : "Test") },
-        { label: "Result", render: (x) => statusBadge(x.status) },
+        { label: "Result", render: (x) => badge(x.status) },
         { label: "Problem", render: (x) => (x.error ? h("span", { class: "small" }, String(x.error).slice(0, 90)) : null) },
       ] }))) : null;
 

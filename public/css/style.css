@@ -886,3 +886,6 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 2px 6px; border-radi
 .groww-form textarea.input { width: 100%; }
 .groww-form .banner { align-items: flex-start; }
 .groww-form .btn[disabled] { opacity: .75; cursor: progress; }
+.nowrap { white-space: nowrap; }
+.user-actions { justify-content: flex-end; flex-wrap: nowrap; white-space: nowrap; }
+@media (max-width: 900px) { .user-actions { flex-wrap: wrap; justify-content: flex-start; } }

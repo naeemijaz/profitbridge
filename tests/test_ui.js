@@ -296,6 +296,9 @@ function check(name, cond, extra = "") {
   await page.waitForTimeout(2500);
   const ul = await page.textContent("#page, main, body");
   check("the Users list has a Last seen column and a Details button", /Last seen/.test(ul) && !!(await page.$('button:has-text("Details")')), ul.slice(0, 200));
+  const rowHeights = await page.$$eval(".user-actions", (els) => els.map((e) => e.getBoundingClientRect().height));
+  check("the buttons in the Users list stay on one line", rowHeights.length > 0 && rowHeights.every((x) => x < 48), rowHeights.join(","));
+  await page.screenshot({ path: "shot-16a-users.png", fullPage: true });
   await page.click('button:has-text("Details")');
   await page.waitForTimeout(2500);
   const ud = await page.textContent("body");
