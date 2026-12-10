@@ -23,6 +23,7 @@ from typing import Any
 from app import brokers
 from app.brokers import groww as groww_client
 from app.brokers import robinhood as rh_client
+from app.brokers import robinhood_both as rh_both
 from app.brokers import robinhood_login as rh_login
 from app.brokers.robinhood import LoginRequired, TokenManager
 from app.models import accounts
@@ -257,6 +258,8 @@ def _session_source(tokens):
         return own.rh, False
     if isinstance(tokens, groww_client.GrowwTokens):
         return groww_client.GrowwSession(tokens), True
+    if isinstance(tokens, rh_both.BothTokens):
+        return rh_both.BothSession(tokens), True
     if isinstance(tokens, rh_login.LoginTokens):
         return rh_login.LoginSession(tokens), True
     return rh_client.SharedSession(tokens), True
@@ -293,6 +296,11 @@ async def execute_signal(signal: orders.Signal, tokens, *, dry_run: bool, accoun
 
             tool, arguments = orders.build_tool_call(signal, templates, account)
             entry.update(tool=tool, arguments=arguments)
+
+            # With both Robinhood connections the order goes through the one the account
+            # belongs to, and is checked against that connection's own tool list.
+            if hasattr(session, "target_for"):
+                session = await session.target_for(account)
 
             tool_info = orders.find_tool(await _fresh_tools(session), tool)
             if not tool_info:
@@ -365,21 +373,16 @@ class Bridge:
         self.ctx = accounts.context_for(user)       # background tasks run as this user
         self.broker = brokers.broker(user.id)
         self.broker_label = brokers.info_for(self.broker)["broker_label"]
-        self.method = ""                            # Robinhood only: "agentic" or "login"
         if self.broker == brokers.GROWW:
             self.tokens = groww_client.GrowwTokens(groww_client.AuthStore(accounts.groww_file(user.id)))
             self.rh = groww_client.GrowwSession(self.tokens)
         else:
-            # Robinhood has two ways in. Which one this person used is written in the login file.
-            store = rh_client.AuthStore(accounts.robinhood_file(user.id))
-            if rh_login.uses_login(store.read()):
-                self.method = rh_login.METHOD
-                self.tokens = rh_login.LoginTokens(store)
-                self.rh = rh_login.LoginSession(self.tokens)
-            else:
-                self.method = "agentic"
-                self.tokens = TokenManager(store)
-                self.rh = rh_client.SharedSession(self.tokens)
+            # Robinhood has two ways in, each with its own login file, and a person may have
+            # one or both connected. One session routes every call to the right one.
+            self.tokens = rh_both.BothTokens(
+                TokenManager(rh_client.AuthStore(accounts.robinhood_file(user.id))),
+                rh_login.LoginTokens(rh_client.AuthStore(accounts.robinhood_login_file(user.id))))
+            self.rh = rh_both.BothSession(self.tokens)
         self.guards = orders.Guards()
         self.queue: asyncio.Queue[Job] = asyncio.Queue(maxsize=100)
         self.last_result: dict[str, Any] | None = None
@@ -537,7 +540,8 @@ class Bridge:
         last_warning = 0.0
         while True:
             try:
-                if not self.tokens.store.path.exists():     # Robinhood was never connected
+                has_any = getattr(self.tokens, "has_any", None)
+                if not (has_any() if has_any else self.tokens.store.path.exists()):     # never connected
                     await asyncio.sleep(300)
                     continue
                 if await self.tokens.refresh_if_expiring(within_seconds=900):

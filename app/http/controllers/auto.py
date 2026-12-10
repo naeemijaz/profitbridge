@@ -17,7 +17,7 @@ from app.brokers.robinhood import LoginRequired
 from app.services import orders
 from app.services import signals
 from app.http.kernel import (
-    _bridge, _call, _ctx, _json, _list_accounts, _norm_portfolio, _norm_positions, _rh_uses_login, _shown_accounts,
+    _bridge, _call, _ctx, _json, _list_accounts, _norm_portfolio, _norm_positions, _shown_accounts,
     _token_info, api,
 )
 
@@ -29,17 +29,16 @@ log = logging.getLogger("dashboard")
 async def _choices() -> tuple[str, list[dict[str, Any]]]:
     """(the trading account, the accounts a subscription may run in).
 
-    Robinhood with email and password can trade every account of the login, so every account
-    the person shows on the Robinhood page can be chosen. Robinhood Agentic and Groww trade one
+    Robinhood with email and password can trade every account of the login; Robinhood Agentic
+    trades its one Agentic account. With both connected the list has all of them. Groww has one
     account, so that one is the only choice.
     """
     rh = _bridge().rh
     trading = await _ctx["resolve_account"](rh)
     items = await _list_accounts(rh)
-    if _rh_uses_login():
-        usable = _shown_accounts(items, trading)
-    else:
-        usable = [a for a in items if a["account_number"] == trading]
+    # every account the person shows that can take orders: all accounts of the email + password
+    # login, and the Agentic account when that connection is there too
+    usable = [a for a in _shown_accounts(items, trading) if a["tradable"] or a["account_number"] == trading]
     if not usable:
         usable = [{"account_number": trading, "type": None, "nickname": None, "tradable": True}]
     return trading, usable
@@ -149,6 +148,8 @@ async def auto_view():
         if r["subscription"] and trading:
             r["subscription"]["account"] = _sub_account(r["subscription"], trading)
     account_rows = [{"account_number": a["account_number"], "type": a.get("type"), "nickname": a.get("nickname"),
+                     "connection": a.get("connection"), "connection_label": a.get("connection_label"),
+                     "agent_account": a.get("agent_account", False),
                      "trading": a["account_number"] == trading,
                      "available": rooms.get(a["account_number"], {}).get("available"),
                      "buying_power": rooms.get(a["account_number"], {}).get("buying_power"),

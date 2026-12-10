@@ -17,6 +17,7 @@ MOCK = "http://127.0.0.1:9124"
 os.environ["ROBINHOOD_API_BASE"] = MOCK
 os.environ["PORT"] = "9335"
 os.environ["OPEN_DASHBOARD"] = "false"
+os.environ["ROBINHOOD_MCP_URL"] = "http://127.0.0.1:9/mcp"      # nothing listens there: never the real Agentic server
 shutil.rmtree("storage/data", ignore_errors=True)
 shutil.rmtree("storage/logs", ignore_errors=True)
 
@@ -84,7 +85,7 @@ async def part_one():
     user = accounts.create_user("usa@example.com", "password123", "Sam")
     accounts.current.set(user)
     accounts.save_settings({"COUNTRY": "US"})
-    store = rh_client.AuthStore()
+    store = rh_login.login_store()              # this connection's own file, next to the Agentic one
 
     # ------------------------------------------------------------------ signing in
     try:
@@ -103,7 +104,7 @@ async def part_one():
     check("a device id is saved for next time", len(data.get("device_token", "")) == 36)
     seen = mock_state()["seen"][-1]
     check("the sign-in is sent as a form, like the website", "x-www-form-urlencoded" in seen["content_type"] and seen["grant_type"] == "password")
-    check("no trial file is left behind", not store.path.with_name("robinhood_auth.trial.json").exists())
+    check("no trial file is left behind", not store.path.with_name("robinhood_login_auth.trial.json").exists())
     first_device = data["device_token"]
 
     # log in again: the working login stays until the new one succeeded
@@ -125,8 +126,11 @@ async def part_one():
     # ------------------------------------------------------------------ the bridge uses it
     bridge = app.get_bridge(user)
     session = bridge.rh
-    check("the bridge picked the email + password session", isinstance(session, rh_login.LoginSession) and bridge.method == "login")
-    check("the bridge keeps the token with LoginTokens", isinstance(bridge.tokens, rh_login.LoginTokens))
+    from app.brokers import robinhood_both as rh_both
+    check("the bridge holds both connections behind one session", isinstance(session, rh_both.BothSession)
+          and isinstance(session.login, rh_login.LoginSession) and isinstance(session.agentic, rh_client.SharedSession))
+    check("only the email + password one is connected", rh_both.connected() == ["login"] and bridge.tokens.connected() == ["login"])
+    check("its login is in its own file", store.path.name == "robinhood_login_auth.json" and not accounts.robinhood_file().exists())
     check("the Agentic token manager refuses this file", _raises(lambda: rh_client.TokenManager(store)._require(), rh_client.LoginRequired))
 
     accs = content(await session.call_tool("get_accounts", {}))
@@ -235,7 +239,7 @@ async def part_one():
     check("... with a single renewal between them", mock_state()["count"]["refreshes"] == refreshes + 1, mock_state()["count"]["refreshes"] - refreshes)
 
     mock_do("expire")
-    session.api.last_ok = 0.0                       # as if the session had been idle
+    session.login.api.last_ok = 0.0                       # as if the session had been idle
     signal = orders.parse_signal({"symbol": "SOXL", "side": "buy", "qty": 1}, available_assets={"stock", "option"}, enforce_limits=False)
     entry = await app.execute_signal(signal, bridge.tokens, dry_run=False)
     last = mock_state()["orders"][-1]
@@ -254,7 +258,7 @@ async def part_one():
     check("a 'slow down' from Robinhood is waited out", not quotes["is_error"] and quotes["content"][0][0]["symbol"] == "MARA", quotes)
 
     # a dropped connection pool: the next read opens a new one
-    await session.api.close()
+    await session.login.api.close()
     quotes = rh_client.result_to_dict(await session.call_tool("get_equity_quotes", {"symbols": ["MARA"]}))
     check("a closed connection is reopened by itself", not quotes["is_error"])
 
@@ -340,6 +344,90 @@ async def part_one():
     finally:
         signals.market_session_for = real_session
 
+    # ------------------------------------------------------------------ both connections at the same time
+    class FakeAgentic:
+        """Stands in for Robinhood's Agentic server: it sees every account, and may trade the bot account only."""
+
+        def __init__(self):
+            self.calls, self.orders = [], []
+
+        from contextlib import asynccontextmanager as _acm
+
+        @_acm
+        async def use(self):
+            yield self
+
+        async def close(self):
+            pass
+
+        def saved_tools(self):
+            return rh_login.TOOLS
+
+        async def call_tool(self, name, arguments=None):
+            arguments = arguments or {}
+            self.calls.append((name, arguments))
+            if name == "get_accounts":
+                return rh_login.LoginResult({"accounts": [
+                    {"account_number": "BOT99999", "agentic_allowed": True, "type": "individual", "nickname": "Agentic"},
+                    {"account_number": "5QT11111", "agentic_allowed": False, "type": "individual"},
+                    {"account_number": "8RA22222", "agentic_allowed": False, "type": "ira_roth"}]})
+            if name == "get_portfolio":
+                return rh_login.LoginResult([{"account_number": arguments["account_number"], "buying_power": 5000.0, "total_value": 5000.0, "cash": 5000.0}])
+            if name == "get_equity_positions":
+                return rh_login.LoginResult([])
+            if name == "get_equity_quotes":
+                raise RuntimeError("the Agentic server is busy")
+            if name == "place_equity_order":
+                self.orders.append(arguments)
+                return rh_login.LoginResult({"order": {"id": f"bot-{len(self.orders)}", "state": "queued", "symbol": arguments["symbol"]}})
+            return rh_login.LoginResult(error=f"{name} is not part of this stand-in")
+
+    rh_client.AuthStore().write({"tokens": {"access_token": "agentic-test-token", "refresh_token": "agentic-refresh"},
+                                 "client_info": {"client_id": "test"}, "logged_in_at": time.time()})
+    fake = FakeAgentic()
+    session.agentic = fake
+    session.forget()
+    app._account_cache.clear()
+    check("both connections are connected", rh_both.connected() == ["agentic", "login"] and session.connected() == ["agentic", "login"])
+    check("the email + password login was not touched by the Agentic one", rh_login.uses_login(store.read()) and store.path.exists())
+    accs = {a["account_number"]: a for a in content(await session.call_tool("get_accounts", {}))}
+    check("one account list with the accounts of both", sorted(accs) == ["5QT11111", "8RA22222", "BOT99999"], sorted(accs))
+    check("each account says which connection reaches it", accs["BOT99999"]["connection"] == "agentic" and accs["5QT11111"]["connection"] == "login" and accs["8RA22222"]["connection"] == "login")
+    check("all three can take orders", all(a["can_trade"] for a in accs.values()) and accs["BOT99999"]["agent_account"] is True)
+    check("the trading account stays the same one", [n for n, a in accs.items() if a["agentic_allowed"]] == ["5QT11111"] and await app.resolve_account_number(session) == "5QT11111")
+    folio = content(await session.call_tool("get_portfolio", {"account_number": "BOT99999"}))[0]
+    check("the bot account is read through the Agentic connection", folio["buying_power"] == 5000.0 and fake.calls[-1][0] == "get_portfolio")
+    before = len(fake.calls)
+    folio = content(await session.call_tool("get_portfolio", {"account_number": "8RA22222"}))[0]
+    check("an ordinary account is read through the email + password connection", folio["buying_power"] == 900 and len(fake.calls) == before, folio)
+    quotes = rh_client.result_to_dict(await session.call_tool("get_equity_quotes", {"symbols": ["MARA"]}))
+    check("when one connection cannot answer a quote the other does", not quotes["is_error"] and quotes["content"][0][0]["symbol"] == "MARA")
+    posts = mock_state()["count"]["posts"]
+    signal = orders.parse_signal({"symbol": "SOXL", "side": "buy", "qty": 2}, available_assets={"stock", "option"}, enforce_limits=False)
+    entry = await app.execute_signal(signal, bridge.tokens, dry_run=False, account="BOT99999")
+    check("an order for the bot account goes through the Agentic connection", entry.get("placed") is True and len(fake.orders) == 1
+          and fake.orders[0]["account_number"] == "BOT99999" and mock_state()["count"]["posts"] == posts, entry.get("error"))
+    signal = orders.parse_signal({"symbol": "SOXL", "side": "buy", "qty": 1}, available_assets={"stock", "option"}, enforce_limits=False)
+    entry = await app.execute_signal(signal, bridge.tokens, dry_run=False, account="8RA22222")
+    check("an order for an ordinary account goes through email + password", entry.get("placed") is True and len(fake.orders) == 1
+          and mock_state()["orders"][-1]["account_number"] == "8RA22222", entry.get("error"))
+    check("the keep-alive looks after both logins", await bridge.tokens.refresh_if_expiring(900) is False and not bridge.tokens.problems)
+    out = rh_client.result_to_dict(await session.call_tool("get_portfolio", {"account_number": "ZZZ00000"}))
+    check("an account in neither connection is an error, not a crash", out["is_error"] and "not in either connection" in out["content"][0], out)
+    rh_client.AuthStore().clear()                       # the Agentic connection is disconnected
+    session.forget()
+    check("disconnecting one leaves the other working", rh_both.connected() == ["login"]
+          and sorted(a["account_number"] for a in content(await session.call_tool("get_accounts", {}))) == ["5QT11111", "8RA22222"])
+    session.agentic = rh_client.SharedSession(bridge.tokens.agentic)
+
+    # a login saved by the earlier version (one shared file) is moved to its own file
+    legacy_dir = accounts.user_dir() / "legacy-check"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    (legacy_dir / "robinhood_auth.json").write_text(json.dumps({"method": "login", "tokens": {"access_token": "old"}}), encoding="utf-8")
+    accounts._split_robinhood_logins(legacy_dir)
+    check("an older single-file login is moved to its own file", (legacy_dir / "robinhood_login_auth.json").exists() and not (legacy_dir / "robinhood_auth.json").exists())
+    shutil.rmtree(legacy_dir, ignore_errors=True)
+
     # ------------------------------------------------------------------ a second person, at the same time
     other = accounts.create_user("second@example.com", "password123", "Ana")
     asked = []
@@ -353,7 +441,7 @@ async def part_one():
             return MFA_CODE if len(asked) > 1 else "000000"
 
         await rh_login.connect("mfa@example.com", PASSWORD, ask=ask)
-        return rh_client.AuthStore().read(), app.get_bridge(other)
+        return rh_login.login_store().read(), app.get_bridge(other)
 
     other_data, other_bridge = await asyncio.create_task(as_other())
     check("authenticator code: asked, a wrong one refused, the right one accepted",
@@ -361,7 +449,7 @@ async def part_one():
     mine = store.read()
     check("two people have two separate logins", other_data["tokens"]["access_token"] != mine["tokens"]["access_token"]
           and other_data["device_token"] != mine["device_token"] and other_data["username"] == "mf•••@example.com")
-    check("... and two separate sessions", other_bridge.rh is not session and other_bridge.rh.api is not session.api)
+    check("... and two separate sessions", other_bridge.rh is not session and other_bridge.rh.login.api is not session.login.api)
     still = rh_client.result_to_dict(await session.call_tool("get_accounts", {}))
     check("the first person's session is untouched by the second sign-in", not still["is_error"])
 
@@ -400,7 +488,7 @@ async def part_one():
             if info["step"] == "approve":
                 asyncio.get_running_loop().call_later(1.0, mock_do, "approve")      # the person taps Yes
         await rh_login.connect("prompt@example.com", PASSWORD, ask=no_code, tell=tell)
-        return steps, rh_login.uses_login(rh_client.AuthStore().read())
+        return steps, rh_login.uses_login(rh_login.login_store().read())
 
     steps, connected = await asyncio.create_task(as_fourth())
     check("approve in the Robinhood app: waits, then connects", connected and "approve" in steps, steps)
@@ -482,6 +570,10 @@ def part_two():
         check("status: connected with email and password", status["logged_in"] is True and status["method"] == "login"
               and status["username"] == "sm•••@example.com" and status["has_refresh_token"] is True and not status["login_problem"], status)
         check("status never shows a token or the password", PASSWORD not in json.dumps(status) and "acc-" not in json.dumps(status))
+        check("status lists each connection on its own", status["connections"]["login"]["logged_in"] is True
+              and status["connections"]["login"]["username"] == "sm•••@example.com" and status["connections"]["agentic"]["logged_in"] is False, status.get("connections"))
+        r = client.post(f"{base}/api/robinhood/refresh", json={"which": "agentic"})
+        check("a connection that is not there cannot be refreshed", r.status_code in (400, 401), r.text[:200])
         session = client.get(f"{base}/api/session").json()
         check("the session says Robinhood is connected", session["robinhood_connected"] is True and session["broker_connected"] is True)
 
@@ -492,7 +584,7 @@ def part_two():
         r = client.get(f"{base}/api/trade/snapshot").json()
         check("the trade desk loads without an error", r.get("tradable") is True and r["trading_account"] == "5QT11111"
               and not r["positions"]["error"] and not r["open_orders"]["error"] and not r["option_positions"]["error"], r.get("detail") or r.get("open_orders"))
-        check("the other account is listed as view only", [a["tradable"] for a in r["accounts"]] == [True, False], r.get("accounts"))
+        check("every account of the login can take orders", [a["tradable"] for a in r["accounts"]] == [True, True], r.get("accounts"))
         r = client.get(f"{base}/api/trade/quote?symbol=SOXL").json()
         check("quotes on the trade desk", r["quote"]["last"] == 40.0 and r["quote"]["ask"] == 40.01, r.get("quote"))
         r = client.get(f"{base}/api/robinhood/data/positions").json()
@@ -613,6 +705,21 @@ def part_two():
             state = client.get(f"{base}/api/robinhood/status").json()["signin"]
         check("after the tap in the app it connects by itself", state["state"] == "done", state)
         check("the new login replaced the old one", client.get(f"{base}/api/robinhood/status").json()["username"] == "pr•••@example.com")
+
+        # both connections side by side: an Agentic login file appears next to the email + password one
+        user_dir = next((ROOT / "storage/data/users").iterdir())
+        (user_dir / "robinhood_auth.json").write_text(json.dumps({"tokens": {"access_token": "agentic-test-token", "refresh_token": "x"},
+                                                                  "client_info": {"client_id": "test"}, "logged_in_at": time.time()}), encoding="utf-8")
+        status = client.get(f"{base}/api/robinhood/status").json()
+        check("status: both connected", status["method"] == "both" and status["connections"]["agentic"]["logged_in"] is True
+              and status["connections"]["login"]["logged_in"] is True, status.get("method"))
+        r = client.get(f"{base}/api/portfolio?range=1d&refresh=true").json()
+        check("the dashboard keeps working while the Agentic server cannot be reached", r["connected"] is True and r["live"]["buying_power"] is not None, r.get("problem") or r.get("error"))
+        r = client.post(f"{base}/api/robinhood/logout", json={"confirm": "DISCONNECT", "which": "agentic"})
+        check("one connection can be disconnected on its own", r.status_code == 200 and r.json()["method"] == "login" and r.json()["logged_in"] is True, r.text[:200])
+        check("... and its file is gone, the other one is not", not (user_dir / "robinhood_auth.json").exists() and (user_dir / "robinhood_login_auth.json").exists())
+        r = client.get(f"{base}/api/trade/snapshot").json()
+        check("the remaining connection still trades", r.get("tradable") is True and r["trading_account"] == "5QT11111", r.get("detail"))
 
         # disconnect
         revoked = mock_state()["count"]["revoked"]

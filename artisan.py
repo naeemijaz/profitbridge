@@ -42,6 +42,7 @@ import config
 from app.brokers import groww as groww_client
 from app.services import orders
 from app.brokers import robinhood as rh_client
+from app.brokers import robinhood_both as rh_both
 from app.brokers import robinhood_login as rh_login
 from app.brokers.robinhood import LoginRequired, TokenManager
 
@@ -58,24 +59,22 @@ def _groww() -> bool:
 
 
 def _rh_by_login() -> bool:
-    """Robinhood connected with email and password (not the Agentic way)."""
-    return not _groww() and rh_login.uses_login(rh_client.AuthStore().read())
+    """Robinhood connected with email and password only (no Agentic connection next to it)."""
+    return not _groww() and rh_both.connected() == [rh_both.LOGIN]
 
 
 def _tokens():
     """The token manager of this account's broker."""
     if _groww():
         return groww_client.GrowwTokens()
-    return rh_login.LoginTokens() if _rh_by_login() else TokenManager()
+    return rh_both.BothTokens()         # Robinhood: one or both connections
 
 
 def _session():
     """A private session to the account's broker. Close it when you are done."""
     if _groww():
         return groww_client.GrowwSession(groww_client.GrowwTokens())
-    if _rh_by_login():
-        return rh_login.LoginSession(rh_login.LoginTokens())
-    return rh_client.SharedSession(TokenManager())
+    return rh_both.BothSession(rh_both.BothTokens())      # routes each call to the right connection
 
 
 async def _call_tool(name: str, arguments: dict) -> dict:
@@ -204,7 +203,7 @@ async def cmd_signin(args) -> int:
 
 
 async def _rh_login_status() -> int:
-    store = rh_client.AuthStore()
+    store = rh_login.login_store()
     data = store.read()
     tokens = rh_login.LoginTokens(store)
     try:
@@ -234,6 +233,9 @@ async def cmd_status(_args) -> int:
         return await _groww_status()
     if _rh_by_login():
         return await _rh_login_status()
+    if rh_both.LOGIN in rh_both.connected():       # both connections: report each
+        await _rh_login_status()
+        print("--- Robinhood Agentic ---")
     store = rh_client.AuthStore()
     data = store.read()
     if not (data.get("tokens") or {}).get("access_token"):
@@ -402,11 +404,12 @@ async def cmd_logout(_args) -> int:
         groww_client.AuthStore().clear()
         print("Saved Groww API key deleted. (You can also delete the key itself on the Groww Cloud API keys page.)")
         return 0
-    if _rh_by_login():
-        await rh_login.revoke(rh_client.AuthStore())
-        rh_client.AuthStore().clear()
-        print("Saved Robinhood login deleted and the session ended at Robinhood.")
-        return 0
+    if rh_both.LOGIN in rh_both.connected():
+        await rh_login.revoke(rh_login.login_store())
+        rh_login.login_store().clear()
+        print("Saved Robinhood email + password login deleted and the session ended at Robinhood.")
+        if rh_both.AGENTIC not in rh_both.connected():
+            return 0
     rh_client.AuthStore().clear()
     print("Saved Robinhood login deleted. (To fully revoke, remove the agent in the Robinhood app.)")
     return 0

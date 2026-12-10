@@ -26,6 +26,7 @@ profitbridge/
 │   │   ├── __init__.py        which country uses which broker, currency, minimums
 │   │   ├── robinhood.py       Robinhood, first way: OAuth sign-in, token refresh, MCP session
 │   │   ├── robinhood_login.py Robinhood, second way: email + password, REST, same tool names
+│   │   ├── robinhood_both.py  Robinhood with both connected: one account list, each call to the right one
 │   │   └── groww.py           Groww: API key, access token, REST calls, order mapping
 │   │
 │   ├── models/              everything stored

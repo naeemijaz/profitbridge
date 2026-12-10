@@ -211,7 +211,7 @@ async def main():
     check("US minimum is $500", accounts.min_invest() == 500.0)
     check("US allows fractional shares", brokers.info()["fractional"] is True)
     us_bridge = await app.rebuild_bridge(user)
-    check("bridge rebuilt for Robinhood", us_bridge.broker == "robinhood" and isinstance(us_bridge.rh, rh_client.SharedSession))
+    check("bridge rebuilt for Robinhood", us_bridge.broker == "robinhood" and isinstance(us_bridge.rh.agentic, rh_client.SharedSession))
     check("Robinhood login file is separate", accounts.broker_file().name == "robinhood_auth.json")
     check("Groww key survived the switch", groww_client.AuthStore(accounts.groww_file()).read().get("api_key") == API_KEY)
 

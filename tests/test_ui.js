@@ -190,7 +190,8 @@ function check(name, cond, extra = "") {
   await page.waitForTimeout(4000);
   const rh1 = await page.textContent("body");
   check("connected with email and password", /Connected to Robinhood/.test(rh1) && /Email and password \(sm•••@example\.com\)/.test(rh1), rh1.slice(0, 300));
-  check("the card offers to switch back to the Agentic way", /Switch to Robinhood Agentic/.test(rh1));
+  check("each connection has its own panel", (await page.$$(".rh-conn")).length === 2 && !!(await page.$('.rh-conn.on[data-conn="login"]')) && !(await page.$('.rh-conn.on[data-conn="agentic"]')));
+  check("the Agentic connection can be added next to it", /Connect Robinhood/.test(await page.textContent('.rh-conn[data-conn="agentic"]')) && /both at the same time/.test(rh1));
   const hiddenTabs = await page.$$eval(".tabs button", (els) => els.filter((b) => b.hidden).map((b) => b.dataset.tab));
   check("the three Agentic-only tabs are hidden", hiddenTabs.sort().join(",") === "approvals,realized_pnl,trade_history", hiddenTabs.join(","));
   await page.screenshot({ path: "shot-13-robinhood-connected.png", fullPage: true });

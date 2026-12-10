@@ -20,6 +20,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import secrets
 import shutil
@@ -273,7 +274,7 @@ def list_users() -> list[dict[str, Any]]:
 
     for row in rows:
         row["is_admin"], row["disabled"] = bool(row["is_admin"]), bool(row["disabled"])
-        row["robinhood_connected"] = robinhood_file(row["id"]).exists()
+        row["robinhood_connected"] = robinhood_file(row["id"]).exists() or robinhood_login_file(row["id"]).exists()
         row["groww_connected"] = groww_file(row["id"]).exists()
         info = brokers.info(row["id"])
         row["country"] = info["code"]
@@ -283,8 +284,40 @@ def list_users() -> list[dict[str, Any]]:
     return rows
 
 
+_split_done: set[str] = set()
+
+
+def _split_robinhood_logins(folder: Path) -> None:
+    """Robinhood's two connections each have a login file. For a short time the email + password
+    login was kept in robinhood_auth.json (marked "method": "login"); move such a file to its
+    own name, once, so both connections can exist side by side."""
+    key = str(folder)
+    if key in _split_done:
+        return
+    _split_done.add(key)
+    old, new = folder / "robinhood_auth.json", folder / "robinhood_login_auth.json"
+    try:
+        if old.exists() and str(json.loads(old.read_text(encoding="utf-8")).get("method") or "").lower() == "login":
+            if new.exists():
+                old.unlink()
+            else:
+                os.replace(old, new)
+    except (OSError, ValueError):
+        pass
+
+
 def robinhood_file(user_id: int | None = None) -> Path:
-    return user_dir(user_id) / "robinhood_auth.json"
+    """The Robinhood Agentic login (OAuth, MCP)."""
+    folder = user_dir(user_id)
+    _split_robinhood_logins(folder)
+    return folder / "robinhood_auth.json"
+
+
+def robinhood_login_file(user_id: int | None = None) -> Path:
+    """The Robinhood email + password login (REST)."""
+    folder = user_dir(user_id)
+    _split_robinhood_logins(folder)
+    return folder / "robinhood_login_auth.json"
 
 
 def groww_file(user_id: int | None = None) -> Path:
@@ -295,7 +328,12 @@ def broker_file(user_id: int | None = None) -> Path:
     """The login file of this person's broker (Robinhood in the US, Groww in India)."""
     from app import brokers
 
-    return groww_file(user_id) if brokers.broker(user_id) == brokers.GROWW else robinhood_file(user_id)
+    if brokers.broker(user_id) == brokers.GROWW:
+        return groww_file(user_id)
+    # Robinhood: either connection counts. The Agentic file is named first, for code that
+    # only wants a path; when only the email + password login exists, that one is returned.
+    agentic, login = robinhood_file(user_id), robinhood_login_file(user_id)
+    return login if login.exists() and not agentic.exists() else agentic
 
 
 def broker_connected(user_id: int | None = None) -> bool:
@@ -304,7 +342,7 @@ def broker_connected(user_id: int | None = None) -> bool:
 
 def any_broker_connected(user_id: int | None = None) -> bool:
     """True when either login file exists (used when the app starts)."""
-    return robinhood_file(user_id).exists() or groww_file(user_id).exists()
+    return robinhood_file(user_id).exists() or robinhood_login_file(user_id).exists() or groww_file(user_id).exists()
 
 
 def create_user(email: str, password: str, name: str = "") -> User:

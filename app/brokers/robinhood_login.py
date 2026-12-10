@@ -32,8 +32,9 @@ How it differs from the test script it grew out of (robin_stocks behind one Flas
   * robin_stocks waits for the SMS code with input() and blocks. Here the sign-in is a task
     that tells the dashboard what it is waiting for.
 
-The login is stored in the same file as the first way, storage/data/users/<id>/robinhood_auth.json,
-with "method": "login". A person has one Robinhood connection at a time.
+The login is stored in its own file, storage/data/users/<id>/robinhood_login_auth.json, so a
+person can have this connection and the Agentic one at the same time (robinhood_both.py
+puts the two side by side).
 
 This is not an official Robinhood API. Robinhood can change it without notice; when that
 happens the calls fail with a clear message rather than doing something else.
@@ -108,6 +109,14 @@ class RobinhoodError(RuntimeError):
 
 class SignInError(RobinhoodError):
     """The sign-in did not finish. The message is written for the person signing in."""
+
+
+def login_store(user_id: int | None = None) -> AuthStore:
+    """This connection's own login file (robinhood_login_auth.json). The Agentic connection
+    keeps robinhood_auth.json, so both can be connected at the same time."""
+    from app.models import accounts
+
+    return AuthStore(accounts.robinhood_login_file(user_id))
 
 
 def uses_login(data: dict[str, Any] | None) -> bool:
@@ -221,7 +230,7 @@ class LoginTokens:
     """
 
     def __init__(self, store: AuthStore | None = None):
-        self.store = store or AuthStore()
+        self.store = store or login_store()
         self._lock = asyncio.Lock()
         self._rejected_at = 0.0
 
@@ -1503,12 +1512,12 @@ async def connect(username: str, password: str, *, ask: Ask, tell: Tell | None =
                   store: AuthStore | None = None) -> dict[str, Any]:
     """Sign in, prove the new login with one real read, and only then replace the saved one.
 
-    Whatever was connected before (this way or the Agentic way) keeps working until the
-    new login has really succeeded. A failed or abandoned sign-in changes nothing.
+    An earlier login of this kind keeps working until the new one has really succeeded, and
+    the Agentic connection is never touched. A failed or abandoned sign-in changes nothing.
     """
     if not ENABLED:
         raise SignInError("Signing in with email and password is switched off on this ProfitBridge.")
-    store = store or AuthStore()
+    store = store or login_store()
     previous = store.read()
     # The same device id as last time: Robinhood then recognises the device and asks less often.
     device_token = str(previous.get("device_token") or "") if uses_login(previous) else ""
@@ -1566,6 +1575,6 @@ async def revoke(store: AuthStore) -> None:
 
 def public(store: AuthStore | None = None) -> dict[str, Any]:
     """What the dashboard may show about a saved login. Never a token."""
-    data = (store or AuthStore()).read()
+    data = (store or login_store()).read()
     return {"method": METHOD if uses_login(data) else "agentic", "username": data.get("username") or "",
             "logged_in_at": data.get("logged_in_at"), "last_refresh_at": data.get("obtained_at")}

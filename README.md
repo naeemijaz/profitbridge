@@ -405,7 +405,9 @@ Robinhood's server offers 95 tools. ProfitBridge uses `place_equity_order` and `
 
 ### Two ways to connect Robinhood
 
-A person has one Robinhood connection at a time and picks how to make it. Both are on the **Robinhood** page and on the first-run connect screen, and you can switch between them at any time (the working connection is kept until the new one has succeeded).
+A person can connect Robinhood in two ways, and can have **one or both at the same time**. Both are on the **Robinhood** page (one panel each, with its own Connect, Refresh token, Log in again and Disconnect) and on the first-run connect screen. Connecting or disconnecting one never touches the other.
+
+**Both at once.** Some accounts are only reachable one way: the Agentic ("bot") account through Robinhood Agentic, your ordinary accounts (individual, IRA…) for trading through email and password. With both connected, ProfitBridge merges the two account lists into one. Every account menu (the Accounts tab, the account picker on the data tabs and the Trade page, and **Account for this subscription** on Auto trading) shows all of them, and every read and every order goes through the connection its account belongs to. An ordinary account that both connections list is handled by email and password (which can trade it); the Agentic account by Robinhood Agentic. Quotes and lookups, which belong to no account, are answered by whichever connection can. If one connection needs attention, the other keeps working and the panel of the first says what is wrong. A connection cannot be disconnected while a subscription trades in one of its accounts.
 
 | | **Robinhood Agentic** (the first way) | **Email and password** (the second way) |
 |---|---|---|
@@ -867,7 +869,8 @@ Secrets are never logged: webhook secrets, API secrets, TOTP secrets and tokens 
 |---|---|
 | `storage/data/accounts.db` | Accounts, sessions, personal settings, tickers and their market, subscriptions (money, shares, profit per person and ticker), every signal and its result per account |
 | `storage/data/users/<id>/bridge.db` | One database per account: `alerts`, `orders`, `logs`, `portfolio_points`. Nothing is deleted automatically |
-| `storage/data/users/<id>/robinhood_auth.json` | That account's Robinhood login tokens (private). `"method": "login"` inside means it was made with email and password; then it also holds the device id and the masked email, never the password |
+| `storage/data/users/<id>/robinhood_auth.json` | That account's Robinhood **Agentic** login tokens (private) |
+| `storage/data/users/<id>/robinhood_login_auth.json` | That account's Robinhood **email + password** login (private): tokens, the device id and the masked email, never the password. A login an earlier version saved inside `robinhood_auth.json` is moved here by itself |
 | `storage/data/users/<id>/groww_auth.json` | That account's Groww credential and access token (private) |
 | `storage/data/tools.json` | The tool list last read from Robinhood |
 | `storage/logs/bridge.log` | Text log, rotated at 5 MB |

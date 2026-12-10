@@ -2296,7 +2296,10 @@
     let s;
     try { s = await api("/api/robinhood/status"); } catch (e) { clear(body).appendChild(errorBox(e)); return; }
     const connected = s.logged_in && !s.login_problem;
-    const byLogin = s.method === "login";            // connected with email and password (not the Agentic way)
+    // Robinhood has two connections and a person can have one or both at the same time.
+    const cons = s.connections || {};
+    const agentic = cons.agentic || { logged_in: s.logged_in && s.method !== "login" };
+    const viaLogin = cons.login || { logged_in: s.method === "login" };
     if (state.onRhMethod) state.onRhMethod(s.logged_in ? s.method : "agentic");
     const loginBox = h("div");
     const signBox = h("div");
@@ -2305,10 +2308,11 @@
     function openSignIn(initial) {
       clear(loginBox);
       put(clear(signBox), h("div", { class: "result-card mt-16" },
-        h("div", null, h("b", null, s.logged_in ? "Sign in with your Robinhood email and password" : "Connect with your Robinhood email and password"),
-          h("div", { class: "small muted" }, s.logged_in
-            ? "Your current connection keeps working until this sign-in has finished."
-            : "One step, no address to copy. It trades your ordinary Robinhood account.")),
+        h("div", null, h("b", null, viaLogin.logged_in ? "Sign in again with your Robinhood email and password" : "Connect with your Robinhood email and password"),
+          h("div", { class: "small muted" }, viaLogin.logged_in
+            ? "The current login keeps working until this sign-in has finished."
+            : agentic.logged_in ? "One step, no address to copy. It adds your ordinary Robinhood accounts next to the Agentic one."
+            : "One step, no address to copy. It trades your ordinary Robinhood accounts.")),
         rhSignInForm(() => { state.session.robinhood_connected = true; state.session.broker_connected = true; toast("Robinhood is connected"); updateStatus(); showConnection(body); }, { initial }),
         h("div", null, h("button", { class: "btn ghost sm", onclick: async () => { await api("/api/robinhood/signin/cancel", { method: "POST" }).catch(() => {}); clear(signBox); } }, "Close"))));
       signBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -2339,9 +2343,7 @@
 
     async function startLogin(fresh) {
       if (fresh) {
-        const ok = await confirmModal(byLogin
-          ? { title: "Switch to Robinhood Agentic?", text: "You sign in on Robinhood's own page and approve the agent. Your current connection keeps working until that has finished. Robinhood then lets ProfitBridge trade only the Agentic account.", confirmLabel: "Open Robinhood" }
-          : { title: "Log in again?", text: "You sign in to Robinhood again. Your current login keeps working until the new one is finished.", confirmLabel: "Log in again" });
+        const ok = await confirmModal({ title: "Log in again?", text: "You sign in on Robinhood's own page again. The current Agentic login keeps working until the new one is finished.", confirmLabel: "Log in again" });
         if (!ok) return;
       }
       clear(signBox);
@@ -2370,50 +2372,70 @@
       polling = false;
     }
 
-    const actions = h("div", { class: "btn-row" });
-    if (s.logged_in) {
-      put(actions, 
-        h("button", { class: "btn", onclick: async (e) => {
-          e.currentTarget.disabled = true;
-          try { await api("/api/robinhood/refresh", { method: "POST" }); toast("Token refreshed"); showConnection(body); updateStatus(); }
-          catch (ex) { toast(ex.message, "error"); showConnection(body); }
-        } }, icon("refresh"), "Refresh token"),
-        h("button", { class: "btn", onclick: () => (byLogin ? openSignIn() : startLogin(true)) }, icon("key"), "Log in again"),
-        byLogin ? h("button", { class: "btn", onclick: () => startLogin(true) }, icon("plug"), "Switch to Robinhood Agentic")
-          : s.login_method_enabled ? h("button", { class: "btn", onclick: () => openSignIn() }, icon("key"), "Switch to email and password") : null,
-        h("button", { class: "btn ghost", style: { color: "var(--red)" }, onclick: async () => {
-          const ok = await confirmModal({ title: "Disconnect Robinhood?", text: byLogin
-            ? "The saved login is deleted here and the session is ended at Robinhood. Your Robinhood password is not stored, so there is nothing else to remove."
-            : "The saved login is deleted from this PC. To fully remove access, also remove the agent in the Robinhood app.", confirmLabel: "Disconnect", danger: true, typeToConfirm: "DISCONNECT" });
-          if (!ok) return;
-          try { await api("/api/robinhood/logout", { method: "POST", body: { confirm: "DISCONNECT" } }); state.session.robinhood_connected = false; try { sessionStorage.setItem("tb-skip-connect", "1"); } catch (e2) { /* fine */ } toast("Disconnected"); updateStatus(); showConnection(body); }
-          catch (ex) { toast(ex.message, "error"); }
-        } }, icon("logout"), "Disconnect"));
-    } else {
-      put(actions, h("button", { class: "btn primary", onclick: () => startLogin(false) }, icon("plug"), "Connect Robinhood"),
-        s.login_method_enabled ? h("button", { class: "btn", onclick: () => openSignIn() }, icon("key"), "Use email and password") : null);
-    }
+    const refreshBtn = (which) => h("button", { class: "btn sm", onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      try { await api("/api/robinhood/refresh", { method: "POST", body: { which } }); toast("Token refreshed"); showConnection(body); updateStatus(); }
+      catch (ex) { toast(ex.message, "error"); showConnection(body); }
+    } }, icon("refresh"), "Refresh token");
+    const disconnectBtn = (which, other) => h("button", { class: "btn sm ghost", style: { color: "var(--red)" }, onclick: async () => {
+      const name = which === "login" ? "email and password" : "Robinhood Agentic";
+      const ok = await confirmModal({ title: `Disconnect ${name}?`, text: (which === "login"
+        ? "The saved login is deleted here and the session is ended at Robinhood. Your Robinhood password is not stored, so there is nothing else to remove."
+        : "The saved login is deleted here. To fully remove access, also remove the agent in the Robinhood app.")
+        + (other.logged_in ? " Your other Robinhood connection stays connected." : ""), confirmLabel: "Disconnect", danger: true, typeToConfirm: "DISCONNECT" });
+      if (!ok) return;
+      try {
+        const st = await api("/api/robinhood/logout", { method: "POST", body: { confirm: "DISCONNECT", which } });
+        state.session.robinhood_connected = !!st.logged_in;
+        if (!st.logged_in) { try { sessionStorage.setItem("tb-skip-connect", "1"); } catch (e2) { /* fine */ } }
+        toast("Disconnected"); updateStatus(); showConnection(body);
+      } catch (ex) { toast(ex.message, "error", 9000); }
+    } }, icon("logout"), "Disconnect");
+
+    // One panel per connection: its state, its facts and its own buttons.
+    const panel = (c, which, title, about, connectBtn, againBtn, other) => {
+      const on = !!c.logged_in;
+      const tone = !on ? "tone-gray" : c.problem ? "tone-amber" : "tone-green";
+      return h("div", { class: `rh-conn${on ? " on" : ""}`, dataset: { conn: which } },
+        h("div", { class: "rh-conn-head" },
+          h("div", null, h("b", null, title), which === "login" && c.username ? h("span", { class: "small muted" }, ` (${c.username})`) : null),
+          h("span", { class: `badge ${tone}` }, !on ? "Not connected" : c.problem ? "Needs attention" : "Connected")),
+        h("p", { class: "small muted" }, c.problem || about),
+        on ? kv([
+          ["Access token", `valid for ${duration(c.token_expires_in)}`],
+          ["Refreshes by itself", c.has_refresh_token ? "Yes" : "No, log in again when it expires"],
+          ["Last refresh", c.last_refresh_at ? `${fmtFull(c.last_refresh_at)} (${rel(c.last_refresh_at)})` : null],
+          ["Logged in", c.logged_in_at ? fmtFull(c.logged_in_at) : null],
+          ["Server", h("span", { class: "mono small" }, c.server_url)],
+        ], true) : null,
+        h("div", { class: "btn-row mt-12" }, on ? [refreshBtn(which), againBtn, disconnectBtn(which, other)] : connectBtn));
+    };
+
+    const agenticPanel = panel(agentic, "agentic", "Robinhood Agentic",
+      "Robinhood's own sign-in page. Trades the Agentic (bot) account; your other accounts are view only through it.",
+      h("button", { class: `btn ${viaLogin.logged_in ? "" : "primary"}`, onclick: () => startLogin(false) }, icon("plug"), "Connect Robinhood"),
+      h("button", { class: "btn sm", onclick: () => startLogin(true) }, icon("key"), "Log in again"), viaLogin);
+    const loginPanel = s.login_method_enabled || viaLogin.logged_in ? panel(viaLogin, "login", "Email and password",
+      "Signs in right here in one step. Trades your ordinary Robinhood accounts (individual, IRA…).",
+      h("button", { class: "btn", onclick: () => openSignIn() }, icon("key"), "Use email and password"),
+      h("button", { class: "btn sm", onclick: () => openSignIn() }, icon("key"), "Log in again"), agentic) : null;
+    const both = agentic.logged_in && viaLogin.logged_in;
 
     const statusCard = card("Connection", null, h("div", { class: "card-body" },
       h("div", { class: "flex", style: { marginBottom: "16px" } },
         h("span", { class: `kpi-icon ${connected ? "tone-green" : "tone-red"}` }, icon(connected ? "ok" : "plug")),
         h("div", null, h("div", { style: { fontWeight: 650, fontSize: "16px" } }, connected ? "Connected to Robinhood" : "Not connected"),
-          h("div", { class: "small muted" }, s.login_problem || (connected ? "Orders can be placed." : "Connect to place orders.")))),
+          h("div", { class: "small muted" }, s.login_problem || (both ? "Both connections are active. The accounts of both are in every account menu."
+            : connected ? "Orders can be placed." : "Connect to place orders.")))),
       kv([
-        ["Connected with", s.logged_in ? (byLogin ? `Email and password${s.username ? ` (${s.username})` : ""}` : "Robinhood Agentic Trading (Robinhood's own sign-in page)") : null],
-        ["Access token", s.logged_in ? `valid for ${duration(s.token_expires_in)}` : null],
-        ["Refreshes by itself", s.logged_in ? (s.has_refresh_token ? "Yes" : "No, log in again when it expires") : null],
-        ["Last refresh", s.last_refresh_at ? `${fmtFull(s.last_refresh_at)} (${rel(s.last_refresh_at)})` : null],
-        ["Logged in", s.logged_in_at ? fmtFull(s.logged_in_at) : null],
-        ["Trading account", s.account ? h("span", { class: "mono" }, s.account) : h("span", { class: "muted" }, "found on first order")],
-        ["Account setting", s.account_pinned ? "Pinned in settings" : (byLogin ? "Your individual account (choose another in Settings)" : "Found automatically")],
-        ["Server", h("span", { class: "mono small" }, s.server_url)],
-        ["Saved tools", num(s.tools_saved)],
+        ["Trading account", s.logged_in ? (s.account ? h("span", { class: "mono" }, s.account) : h("span", { class: "muted" }, "found on first order")) : null],
+        ["Account setting", s.logged_in ? (s.account_pinned ? "Chosen by you (Accounts tab or Settings)" : "Found automatically") : null],
+        ["Saved tools", s.logged_in ? num(s.tools_saved) : null],
       ], true),
-      h("div", { class: "mt-16" }, actions),
-      !s.logged_in && s.login_method_enabled ? h("p", { class: "small muted mt-12" },
-        h("b", null, "Two ways to connect. "), "Connect Robinhood opens Robinhood's own sign-in page (Robinhood Agentic Trading; it trades the Agentic account only). ",
-        "Email and password signs in right here in one step and trades your ordinary account.") : null,
+      h("div", { class: "rh-conns" }, agenticPanel, loginPanel),
+      loginPanel ? h("p", { class: "small muted mt-12" },
+        h("b", null, "Two ways to connect. "), "You can use one, or both at the same time. Robinhood Agentic reaches the Agentic (bot) account; email and password reaches your ordinary accounts. ",
+        "With both connected, every account appears in the account menus and each order goes through the connection its account belongs to.") : null,
       loginBox, signBox));
 
     put(clear(body), statusCard);
@@ -2474,12 +2496,15 @@
         sw,
         h("div", { class: "grow" },
           h("div", { class: "acct-name" }, h("span", { class: "mono" }, `…${String(a.account_number).slice(-4)}`), " ", typeText(a),
-            a.trading ? h("span", { class: "badge tone-green" }, "Trading account") : null),
+            a.trading ? h("span", { class: "badge tone-green" }, "Trading account") : null,
+            a.connection_label && menu.method === "both" ? h("span", { class: "badge tone-gray" }, `via ${a.connection_label}`) : null,
+            a.agent_account && menu.method !== "both" ? h("span", { class: "badge tone-gray" }, "Agentic account") : null),
           h("div", { class: "small muted" }, a.trading ? "Manual orders go here, and the dashboard shows it. Always shown."
             : usedBy.length ? "Always shown while a subscription trades here."
-            : menu.can_choose_trading ? "Can be chosen for a ticker subscription on the Auto trading page." : "View only. Robinhood lets the agent trade one account."),
+            : a.tradable ? "Can be chosen for a ticker subscription on the Auto trading page."
+            : "View only. Robinhood lets the agent trade the Agentic account only; connect with email and password to trade this one."),
           usedBy.length ? h("div", { class: "small" }, "Auto trading: ", h("b", null, usedBy.join(", "))) : null),
-        !a.trading && menu.can_choose_trading
+        !a.trading && a.tradable && menu.can_choose_trading
           ? h("button", { class: "btn sm", onclick: () => trade(a) }, "Trade with this account") : null);
     });
     paintCount();
@@ -2704,7 +2729,7 @@
   }
   function accountLabel(a) {
     const name = a.nickname || (a.type ? String(a.type).replace(/_/g, " ") : "account");
-    return `…${String(a.account_number).slice(-4)}  ${name}  ${a.tradable ? "(agent can trade)" : "(view only)"}`;
+    return `…${String(a.account_number).slice(-4)}  ${name}  ${a.agent_account ? "(Agentic account)" : a.tradable ? "" : "(view only)"}`.trim();
   }
   function accountSelect(accounts, current, onChange) {
     const sel = selectInput(accounts.map((a) => [a.account_number, accountLabel(a)]), current, onChange, { "aria-label": "Account", style: { minWidth: "270px", width: "auto" } });
@@ -2926,7 +2951,7 @@
       const current = (snap.accounts || []).find((a) => a.account_number === snap.account) || {};
       put(clear(accountBox), h("span", { class: "label" }, "Account"),
         accountSelect(snap.accounts || [], snap.account, (v) => { setViewAccount(v === snap.trading_account ? "" : v); put(clear(positionsBox), loadingBox("Loading account…")); loadSnapshot(false); }),
-        h("span", { class: `badge ${tradable ? "tone-green" : "tone-gray"}` }, tradable ? "Agent can trade" : "View only"));
+        h("span", { class: `badge ${tradable ? "tone-green" : "tone-gray"}` }, tradable ? "Trading account" : "View only"));
       put(clear(noticeBox), tradable ? null : h("div", { class: "banner blue" }, icon("info"),
         h("div", { class: "grow text" }, h("b", null, `You are viewing account …${String(snap.account).slice(-4)}. `),
           `Robinhood lets the agent trade only account …${String(snap.trading_account).slice(-4)}, so orders from this page always go there. To trade with this account's money, move it to …${String(snap.trading_account).slice(-4)} in the Robinhood app (Transfers).`),
@@ -3738,7 +3763,7 @@
     const acctName = (number) => {
       const a = (d.accounts || []).find((x) => x.account_number === number);
       const kind = a ? (a.nickname || (a.type ? String(a.type).replace(/_/g, " ") : "")) : "";
-      return `…${String(number || "").slice(-4)}${kind ? ` ${kind}` : ""}`;
+      return `…${String(number || "").slice(-4)}${kind ? ` ${kind}` : ""}${a && a.agent_account ? " (Agentic)" : ""}`;
     };
     const acctOf = (t) => {
       const want = chosen.get(t.symbol);

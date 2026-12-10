@@ -24,6 +24,7 @@ import config
 from app import brokers
 from app.brokers import groww as groww_client
 from app.brokers import robinhood as rh_client
+from app.brokers import robinhood_both as rh_both
 from app.brokers import robinhood_login as rh_login
 from app.brokers.robinhood import LoginRequired
 from app.models import accounts
@@ -149,8 +150,7 @@ def _session_info(user: accounts.User | None) -> dict[str, Any]:
     if user is not None:
         info["user"] = user.public()
         info.update(brokers.public_info(user.id))
-        robinhood = accounts.robinhood_file(user.id).exists() and bool(
-            (rh_client.AuthStore(accounts.robinhood_file(user.id)).read().get("tokens") or {}).get("access_token"))
+        robinhood = bool(rh_both.connected(user.id))        # either connection, or both
         groww = accounts.groww_file(user.id).exists() and groww_client.connected(
             groww_client.AuthStore(accounts.groww_file(user.id)).read())
         info["robinhood_connected"] = robinhood
@@ -173,15 +173,19 @@ async def _json(request: Request) -> dict[str, Any]:
     return body
 
 
-def _rh_token_info() -> dict[str, Any]:
-    store = rh_client.AuthStore()
+def _rh_connection_info(which: str) -> dict[str, Any]:
+    """The state of one of the two Robinhood connections. Never a token."""
+    store = rh_both.stores()[which]
     data = store.read()
-    expires_at = store.expires_at()
+    if which == rh_both.AGENTIC and rh_login.uses_login(data):
+        data = {}
+    expires_at = store.expires_at() if data else None
     tokens = data.get("tokens") or {}
-    by_login = rh_login.uses_login(data)
+    by_login = which == rh_both.LOGIN
+    problems = getattr(_bridge().tokens, "problems", {}) if brokers.broker() == brokers.ROBINHOOD else {}
     return {
-        "broker": brokers.ROBINHOOD,
-        "broker_label": "Robinhood",
+        "which": which,
+        "label": rh_both.LABELS[which],
         "logged_in": bool(tokens.get("access_token")),
         "has_refresh_token": bool(tokens.get("refresh_token")),
         "token_expires_at": expires_at,
@@ -189,17 +193,44 @@ def _rh_token_info() -> dict[str, Any]:
         "logged_in_at": data.get("logged_in_at"),
         "last_refresh_at": data.get("obtained_at"),
         "server_url": data.get("server_url") or (rh_login.API_BASE if by_login else config.ROBINHOOD_MCP_URL),
-        # which of the two ways this person connected: "agentic" (OAuth, MCP) or "login" (email + password)
-        "method": rh_login.METHOD if by_login else "agentic",
-        "method_label": rh_login.METHOD_LABEL if by_login else "Robinhood Agentic Trading",
-        "username": data.get("username") or "" if by_login else "",
+        "username": (data.get("username") or "") if by_login else "",
+        "problem": problems.get(which),
+    }
+
+
+def _rh_token_info() -> dict[str, Any]:
+    """Robinhood's login state. A person can have the Agentic connection, the email + password
+    connection, or both; `connections` has each one, the top level describes them together."""
+    agentic, login = _rh_connection_info(rh_both.AGENTIC), _rh_connection_info(rh_both.LOGIN)
+    live = [c for c in (agentic, login) if c["logged_in"]]
+    first = live[0] if live else agentic
+    method = "both" if len(live) == 2 else (live[0]["which"] if live else "agentic")
+    return {
+        "broker": brokers.ROBINHOOD,
+        "broker_label": "Robinhood",
+        "logged_in": bool(live),
+        "has_refresh_token": bool(live) and all(c["has_refresh_token"] for c in live),
+        "token_expires_at": first["token_expires_at"],
+        "token_expires_in": first["token_expires_in"],
+        "logged_in_at": first["logged_in_at"],
+        "last_refresh_at": first["last_refresh_at"],
+        "server_url": first["server_url"],
+        # "agentic" (OAuth, MCP), "login" (email + password) or "both"
+        "method": method,
+        "method_label": " + ".join(c["label"] for c in live) or "Robinhood Agentic Trading",
+        "username": login["username"],
         "login_method_enabled": rh_login.ENABLED,
+        "connections": {rh_both.AGENTIC: agentic, rh_both.LOGIN: login},
     }
 
 
 def _rh_uses_login() -> bool:
-    """True when this person's Robinhood is connected with email and password."""
-    return brokers.broker() == brokers.ROBINHOOD and rh_login.uses_login(rh_client.AuthStore().read())
+    """True when this person has the email + password connection (alone or next to Agentic)."""
+    return brokers.broker() == brokers.ROBINHOOD and rh_both.LOGIN in rh_both.connected()
+
+
+def _rh_has_agentic() -> bool:
+    return brokers.broker() == brokers.ROBINHOOD and rh_both.AGENTIC in rh_both.connected()
 
 
 def _groww_token_info() -> dict[str, Any]:
@@ -239,7 +270,12 @@ def _saved_tools() -> list[dict[str, Any]]:
     """The tool list of this person's broker."""
     if brokers.broker() == brokers.GROWW:
         return groww_client.TOOLS
-    if _rh_uses_login():
+    # Robinhood: the tool list of the connection the trading account belongs to.
+    which = rh_both.connected()
+    if which == [rh_both.LOGIN]:
+        return rh_login.TOOLS
+    owner = getattr(_bridge().rh, "owner_cached", lambda _a: None)(_account_number()) if len(which) == 2 else None
+    if owner == rh_both.LOGIN:
         return rh_login.TOOLS
     return rh_client.load_saved_tools()
 
@@ -282,6 +318,9 @@ async def _forget_broker_caches() -> None:
     _ctx["account_cache"].clear()
     _accounts_cache.update(at=0.0, items=[])
     _pf.update(at=0.0, live=None, trades=None, trades_at=0.0, trades_marker=None, error=None)
+    forget = getattr(_bridge().rh, "forget", None)        # Robinhood: which account belongs to which connection
+    if forget is not None:
+        forget()
 
 
 async def _switch_country(country: str) -> dict[str, Any]:
@@ -312,13 +351,19 @@ async def _list_accounts(session, refresh: bool = False) -> list[dict[str, Any]]
         number = d.get("account_number")
         if not number or isinstance(number, (dict, list)):
             continue
+        yes = lambda value: value is True or str(value).strip().lower() in ("true", "1", "yes")  # noqa: E731
         allowed = d.get("agentic_allowed")
         items.setdefault(str(number), {
             "account_number": str(number),
             "type": d.get("type") or d.get("brokerage_account_type") or d.get("account_type"),
             "nickname": d.get("nickname") or d.get("name"),
             "option_level": d.get("option_level") or None,
-            "tradable": allowed is True or str(allowed).strip().lower() in ("true", "1", "yes"),
+            # can orders be sent to it (through the connection it belongs to)
+            "tradable": yes(d["can_trade"]) if "can_trade" in d else yes(allowed),
+            # Robinhood: which of the two connections reaches this account
+            "connection": d.get("connection"),
+            "connection_label": d.get("connection_label"),
+            "agent_account": bool(d.get("agent_account")),
         })
     if items:
         _accounts_cache.update(at=time.time(), items=list(items.values()))

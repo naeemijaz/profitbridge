@@ -15,7 +15,7 @@ from app.http.kernel import _broker_info, _json, _switch_country, _token_info, a
 async def broker_get():
     info = _broker_info()
     return {**info, "countries": brokers.choices(), "token": _token_info(),
-            "robinhood_connected": accounts.robinhood_file().exists(),
+            "robinhood_connected": accounts.robinhood_file().exists() or accounts.robinhood_login_file().exists(),
             "groww_connected": accounts.groww_file().exists()}
 
 

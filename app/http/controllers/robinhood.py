@@ -1,6 +1,7 @@
 """The Robinhood connection (United States): both ways of signing in, accounts, live data and tools.
 
-Two ways to connect, one at a time per person:
+Two ways to connect. A person can have one, or both at the same time (app/brokers/robinhood_both.py
+then sends every call to the connection the account belongs to):
 
     Agentic   /api/robinhood/login ...     OAuth on Robinhood's page, then MCP   (app/brokers/robinhood.py)
     Login     /api/robinhood/signin ...    Robinhood email + password, REST      (app/brokers/robinhood_login.py)
@@ -23,11 +24,12 @@ from app import brokers
 from app.models import accounts
 from app.brokers import groww as groww_client
 from app.brokers import robinhood as rh_client
+from app.brokers import robinhood_both as rh_both
 from app.brokers import robinhood_login as rh_login
 from app.services import orders
 from app.http.kernel import (
     _account_number, _accounts_cache, _bridge, _ctx, _error_response, _forget_broker_caches, _json, _list_accounts,
-    _hidden_accounts, _pf, _rh_token_info, _rh_uses_login, _saved_tools, _shown_accounts, _switch_country,
+    _hidden_accounts, _pf, _rh_has_agentic, _rh_token_info, _rh_uses_login, _saved_tools, _shown_accounts, _switch_country,
     _view_account, api, router,
 )
 
@@ -75,16 +77,12 @@ def _signin_public() -> dict[str, Any]:
 
 
 async def _use_new_login(method: str) -> None:
-    """A Robinhood login was just saved. Make the person's bridge use it.
-
-    The two ways need different sessions, so when the way changed the bridge is rebuilt;
-    otherwise closing the session is enough (the next call opens it with the new tokens).
-    """
+    """A Robinhood login was just saved for one of the two connections. Close that connection's
+    session (the next call opens it with the new tokens) and forget which account belongs
+    where, so the account list is read again. The other connection is not touched."""
     bridge = _bridge()
-    if getattr(bridge, "method", "agentic") != method:
-        bridge = await _ctx["rebuild_bridge"](accounts.require())
-    else:
-        await bridge.rh.close()
+    await bridge.rh.close_one(method)
+    getattr(bridge.tokens, "problems", {}).pop(method, None)
     bridge.login_problem = None
 
 
@@ -108,7 +106,7 @@ async def _run_signin(username: str, password: str, mfa_code: str) -> None:
         _signin.update(state="approve" if step == "approve" else "working", step=step, need=None)
 
     try:
-        await rh_login.connect(username, password, ask=ask, tell=tell, mfa_code=mfa_code, store=rh_client.AuthStore())
+        await rh_login.connect(username, password, ask=ask, tell=tell, mfa_code=mfa_code, store=rh_login.login_store())
         await _forget_broker_caches()
         await _use_new_login(rh_login.METHOD)
         _signin.update(state="done", step=None, need=None, error=None, finished=time.time())
@@ -165,9 +163,6 @@ async def robinhood_signin(request: Request):
 
     if brokers.broker() != brokers.ROBINHOOD:
         await _switch_country("US")
-    oauth = _login_run["task"]              # a half-finished OAuth sign-in is given up
-    if oauth and not oauth.done():
-        oauth.cancel()
     _signin.update(state="working", step="signing_in", need=None, error=None, started=now, finished=None,
                    username=rh_login.mask_username(username))
     _signin_run["task"] = asyncio.create_task(_run_signin(username, password, mfa_code))
@@ -214,13 +209,20 @@ async def robinhood_status():
 
 
 @api.post("/robinhood/refresh")
-async def robinhood_refresh():
+async def robinhood_refresh(request: Request):
+    """Renew the login now. Body {"which": "agentic" | "login"} renews one connection; without it, every connected one."""
     try:
-        await _bridge().tokens.force_refresh()
+        which = str((await request.json()).get("which") or "") or None
+    except Exception:  # noqa: BLE001 - no body is fine
+        which = None
+    if which not in (None, rh_both.AGENTIC, rh_both.LOGIN):
+        raise HTTPException(status_code=400, detail="Unknown connection")
+    try:
+        await _bridge().tokens.force_refresh(which)
     except Exception as exc:
         return _error_response(exc)
     _bridge().login_problem = None
-    log.info("Robinhood token refreshed from the dashboard")
+    log.info("Robinhood token refreshed from the dashboard%s", f" ({rh_both.LABELS[which]})" if which else "")
     return _rh_token_info()
 
 
@@ -383,24 +385,48 @@ async def robinhood_logout(request: Request):
     body = await _json(request)
     if body.get("confirm") != "DISCONNECT":
         raise HTTPException(status_code=400, detail="Type DISCONNECT to confirm")
-    task = _signin_run["task"]
-    if task and not task.done():
-        task.cancel()
-    store = rh_client.AuthStore()
-    by_login = rh_login.uses_login(store.read())
-    if by_login:
-        await rh_login.revoke(store)        # ends the session at Robinhood too (best effort)
-    store.clear()
-    if by_login:
-        await _ctx["rebuild_bridge"](accounts.require())
-    else:
-        await _bridge().rh.close()
+    which = str(body.get("which") or "").strip().lower()
+    if which not in ("", rh_both.AGENTIC, rh_both.LOGIN):
+        raise HTTPException(status_code=400, detail="Unknown connection")
+    live = rh_both.connected()
+    going = [which] if which else list(live)
+    staying = [name for name in live if name not in going]
+    bridge = _bridge()
+
+    if staying and going:
+        # One connection stays. Nothing may be left pointing at an account only the other one reaches.
+        try:
+            menu = await _account_menu(refresh=True)
+        except Exception:  # noqa: BLE001 - cannot be checked right now: do not block the disconnect
+            menu = None
+        if menu:
+            lost = [a for a in menu["accounts"] if a.get("connection") in going]
+            busy = sorted({symbol for a in lost for symbol in a["subscriptions"]})
+            if busy:
+                raise HTTPException(status_code=400, detail=(
+                    f"Auto trading uses an account of this connection for {', '.join(busy)}. "
+                    "Move those subscriptions to another account or unsubscribe first, then disconnect."))
+            if config.ACCOUNT_NUMBER and config.ACCOUNT_NUMBER in {a["account_number"] for a in lost}:
+                config.update_settings({"ROBINHOOD_ACCOUNT_NUMBER": ""})      # the trading account is found again
+
+    found = rh_both.stores()
+    if rh_both.LOGIN in going:
+        task = _signin_run["task"]
+        if task and not task.done():
+            task.cancel()
+        await rh_login.revoke(found[rh_both.LOGIN])     # ends the session at Robinhood too (best effort)
+        found[rh_both.LOGIN].clear()
+        _signin.update(state="idle", step=None, need=None, error=None)
+    if rh_both.AGENTIC in going:
+        found[rh_both.AGENTIC].clear()
+    for name in going:
+        await bridge.rh.close_one(name)
+        getattr(bridge.tokens, "problems", {}).pop(name, None)
     _ctx["account_cache"].clear()
     _accounts_cache.update(at=0.0, items=[])
     _pf.update(at=0.0, live=None, trades=None, error=None)
-    _signin.update(state="idle", step=None, need=None, error=None)
-    _bridge().login_problem = "Robinhood is not connected"
-    log.warning("Robinhood disconnected")
+    bridge.login_problem = None if staying else "Robinhood is not connected"
+    log.warning("Robinhood disconnected (%s)", ", ".join(rh_both.LABELS[name] for name in going) or "nothing was connected")
     return _rh_token_info()
 
 
@@ -423,17 +449,17 @@ async def _account_menu(refresh: bool = False) -> dict[str, Any]:
         trading = await _ctx["resolve_account"](session)
         items = await _list_accounts(session, refresh=refresh)
     hidden = _hidden_accounts()
-    by_login = _rh_uses_login()
     used = _accounts_in_use(trading)
+    live = rh_both.connected()
     return {
         # an account that auto trading runs in is always shown, like the trading account
         "accounts": [{**a, "trading": a["account_number"] == trading, "subscriptions": used.get(a["account_number"], []),
                       "shown": a["account_number"] == trading or a["account_number"] in used
                       or a["account_number"] not in hidden} for a in items],
         "trading_account": trading,
-        "method": rh_login.METHOD if by_login else "agentic",
-        # Robinhood Agentic decides itself which account trades; with email and password the person does.
-        "can_choose_trading": by_login,
+        "method": "both" if len(live) == 2 else (live[0] if live else "agentic"),
+        # the trading account can be chosen when more than one account can take orders
+        "can_choose_trading": sum(1 for a in items if a["tradable"]) > 1,
         "account_pinned": bool(config.ACCOUNT_NUMBER),
     }
 
@@ -482,16 +508,18 @@ async def robinhood_accounts_save(request: Request):
 
 @api.post("/robinhood/accounts/trading")
 async def robinhood_accounts_trading(request: Request):
-    """Choose the account orders go to (email and password connection only)."""
+    """Choose the account manual orders go to and the dashboard shows. Any account that can
+    take orders: every account of the email + password login, and the Agentic account."""
     body = await _json(request)
     number = str(body.get("account") or "").strip()
-    if not _rh_uses_login():
-        raise HTTPException(status_code=400, detail="With Robinhood Agentic, Robinhood decides which account trades. "
-                                                    "Connect with email and password to choose.")
     try:
         menu = await _account_menu(refresh=True)
-        if number not in {a["account_number"] for a in menu["accounts"]}:
+        chosen = next((a for a in menu["accounts"] if a["account_number"] == number), None)
+        if chosen is None:
             raise HTTPException(status_code=400, detail="Unknown account")
+        if not chosen["tradable"]:
+            raise HTTPException(status_code=400, detail="Robinhood lets the agent look at this account but not trade it. "
+                                                        "Connect with email and password to trade it.")
         # Subscriptions keep trading where they are: any that never had an account chosen get
         # the current trading account written in before the default changes.
         accounts.pin_subscription_accounts(accounts.require().id, menu["trading_account"])
@@ -564,10 +592,10 @@ async def tool_detail(name: str):
 async def tools_refresh():
     if brokers.broker() == brokers.GROWW:
         return {"count": len(groww_client.TOOLS)}     # fixed list, nothing to fetch
-    if _rh_uses_login():
-        return {"count": len(rh_login.TOOLS)}         # fixed list as well
+    if not _rh_has_agentic():
+        return {"count": len(rh_login.TOOLS)}         # email + password only: a fixed list as well
     try:
-        items = await rh_client._list_tools(_bridge().rh)
+        items = await rh_client._list_tools(_bridge().rh.agentic)
         rh_client.save_tools(items)
     except Exception as exc:
         return _error_response(exc)
