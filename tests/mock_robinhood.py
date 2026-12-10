@@ -334,6 +334,8 @@ def order_view(order: dict[str, Any], request: Request) -> dict[str, Any]:
 
 def advance(order: dict[str, Any]) -> None:
     """A market order fills on the second look, like a real one takes a moment."""
+    if COUNT.get("hold"):
+        return
     order["reads"] += 1
     if order["state"] in ("queued", "confirmed") and order["trigger"] == "immediate" and order["reads"] >= 2 \
             and (order["type"] == "market" or order.get("preset_percent_limit") or order.get("marketable")):
@@ -557,3 +559,28 @@ async def debug_many():
         PRICES[symbol] = price
         POSITIONS["5QT11111"][symbol] = {"quantity": round(6512.471093 / (i + 1), 6), "average_buy_price": round(price * (1.6 if i % 3 else 0.8), 2)}
     return {"ok": True, "positions": len(POSITIONS["5QT11111"])}
+
+
+@app.post("/debug/tickers")
+async def debug_tickers():
+    """Five more stocks that nobody holds yet (for the webhook suite: many tickers at once)."""
+    for i, symbol in enumerate(("TQQQ", "UPRO", "LABU", "TNA", "FAS")):
+        INSTRUMENTS[symbol] = {"id": f"44444444-dddd-4ddd-8ddd-{i:012d}", "symbol": symbol, "simple_name": symbol, "name": f"{symbol} ETF",
+                               "tradeable": True, "tradability": "tradable", "state": "active", "type": "etp",
+                               "fractional_tradability": "tradable"}
+        PRICES[symbol] = 50.0 + i
+    return {"ok": True}
+
+
+@app.post("/debug/fail_quotes")
+async def debug_fail_quotes(n: int = 3):
+    """The next n quote requests are answered "slow down" (a broker hiccup)."""
+    COUNT["throttle"] = n
+    return {"ok": True}
+
+
+@app.post("/debug/hold_fills")
+async def debug_hold_fills(on: int = 1):
+    """While on, orders stay queued (a buy that takes a while to fill)."""
+    COUNT["hold"] = on
+    return {"ok": True}

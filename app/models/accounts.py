@@ -115,6 +115,20 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
+-- what each person did with their account, for the administrator: sign-up, every sign-in
+-- (also the wrong passwords), sign-out, password changes ... with the address and browser
+CREATE TABLE IF NOT EXISTS user_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    ts          REAL    NOT NULL,
+    kind        TEXT    NOT NULL,     -- signup | login | login_failed | logout | password | admin ...
+    ip          TEXT,
+    agent       TEXT,                 -- the browser's User-Agent
+    detail      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_user_events_user ON user_events(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_user_events_ip ON user_events(ip);
+
 -- shared settings of the whole app (signal secret, reinvest buffer ...)
 CREATE TABLE IF NOT EXISTS meta (
     key    TEXT PRIMARY KEY,
@@ -201,6 +215,18 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "market" not in have:
         # Everything that existed before the Groww update was a US ticker.
         conn.execute("ALTER TABLE tickers ADD COLUMN market TEXT NOT NULL DEFAULT 'US'")
+    # who is behind an account: where it was created, and browser + last activity of every session
+    have = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+    for column in ("signup_ip", "signup_agent"):
+        if column not in have:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
+    have = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+    if "agent" not in have:
+        conn.execute("ALTER TABLE sessions ADD COLUMN agent TEXT")
+    if "last_seen_at" not in have:
+        conn.execute("ALTER TABLE sessions ADD COLUMN last_seen_at REAL")
+    if "last_ip" not in have:
+        conn.execute("ALTER TABLE sessions ADD COLUMN last_ip TEXT")
     have = {row[1] for row in conn.execute("PRAGMA table_info(subscriptions)")}
     if "account" not in have:
         # Subscriptions made before an account could be chosen: NULL means "the trading account",
@@ -269,11 +295,19 @@ def all_users() -> list[User]:
 
 
 def list_users() -> list[dict[str, Any]]:
-    rows = _rows("SELECT id, email, name, is_admin, disabled, created_at, last_login_at FROM users ORDER BY id")
+    rows = _rows("SELECT id, email, name, is_admin, disabled, created_at, last_login_at, signup_ip FROM users ORDER BY id")
     from app import brokers
 
+    seen = {r["user_id"]: r for r in _rows(
+        "SELECT user_id, MAX(COALESCE(last_seen_at, created_at)) AS last_seen_at, COUNT(*) AS sessions FROM sessions"
+        " WHERE expires_at > ? GROUP BY user_id", (time.time(),))}
+    subs = {r["user_id"]: r["n"] for r in _rows("SELECT user_id, COUNT(*) AS n FROM subscriptions GROUP BY user_id")}
     for row in rows:
         row["is_admin"], row["disabled"] = bool(row["is_admin"]), bool(row["disabled"])
+        row["last_seen_at"] = (seen.get(row["id"]) or {}).get("last_seen_at")
+        row["sessions"] = (seen.get(row["id"]) or {}).get("sessions", 0)
+        row["subscriptions"] = subs.get(row["id"], 0)
+        row["last_ip"] = last_ip(row["id"])
         row["robinhood_connected"] = robinhood_file(row["id"]).exists() or robinhood_login_file(row["id"]).exists()
         row["groww_connected"] = groww_file(row["id"]).exists()
         info = brokers.info(row["id"])
@@ -434,12 +468,12 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def create_session(user: User, ip: str = "") -> str:
+def create_session(user: User, ip: str = "", agent: str = "") -> str:
     token = secrets.token_urlsafe(32)
     now = time.time()
     _run("DELETE FROM sessions WHERE expires_at < ?", (now,))
-    _run("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip) VALUES (?,?,?,?,?)",
-         (_token_hash(token), user.id, now, now + SESSION_DAYS * 86400, ip[:64]))
+    _run("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip, agent, last_seen_at, last_ip) VALUES (?,?,?,?,?,?,?,?)",
+         (_token_hash(token), user.id, now, now + SESSION_DAYS * 86400, ip[:64], (agent or "")[:300], now, ip[:64]))
     return token
 
 
@@ -451,6 +485,123 @@ def user_for_session(token: str | None) -> User | None:
     if not rows or rows[0]["disabled"]:
         return None
     return _to_user(rows[0])
+
+
+_seen_written: dict[str, float] = {}
+SEEN_EVERY_SECONDS = 60
+
+
+def touch_session(token: str | None, ip: str = "", agent: str = "") -> None:
+    """Remember that this browser was just active, and from where. Written at most once a
+    minute per session, so it costs nothing on a busy dashboard."""
+    if not token or len(token) > 200:
+        return
+    key = _token_hash(token)
+    now = time.time()
+    if now - _seen_written.get(key, 0.0) < SEEN_EVERY_SECONDS:
+        return
+    _seen_written[key] = now
+    if len(_seen_written) > 5000:
+        for old in [k for k, t in _seen_written.items() if now - t > 3600]:
+            del _seen_written[old]
+    _run("UPDATE sessions SET last_seen_at = ?, last_ip = ?, agent = COALESCE(NULLIF(agent, ''), ?) WHERE token_hash = ?",
+         (now, ip[:64], (agent or "")[:300], key))
+
+
+# ----------------------------------------------------------------------------- who is behind an account (for the administrator)
+def add_event(user_id: int | None, kind: str, ip: str = "", agent: str = "", detail: str = "") -> None:
+    """One line of an account's history: sign-up, sign-in, wrong password, sign-out ..."""
+    if not user_id:
+        return
+    try:
+        _run("INSERT INTO user_events (user_id, ts, kind, ip, agent, detail) VALUES (?,?,?,?,?,?)",
+             (int(user_id), time.time(), kind[:40], (ip or "")[:64], (agent or "")[:300], (detail or "")[:300]))
+    except sqlite3.Error:      # history must never get in the way of the action itself
+        log.exception("Could not record the %s event", kind)
+
+
+def set_signup_origin(user_id: int, ip: str, agent: str) -> None:
+    _run("UPDATE users SET signup_ip = ?, signup_agent = ? WHERE id = ?", ((ip or "")[:64], (agent or "")[:300], user_id))
+
+
+def last_ip(user_id: int) -> str | None:
+    rows = _rows("SELECT COALESCE(NULLIF(last_ip, ''), ip) AS ip FROM sessions WHERE user_id = ? ORDER BY COALESCE(last_seen_at, created_at) DESC LIMIT 1", (user_id,))
+    if rows and rows[0]["ip"]:
+        return rows[0]["ip"]
+    rows = _rows("SELECT ip FROM user_events WHERE user_id = ? AND ip != '' ORDER BY id DESC LIMIT 1", (user_id,))
+    return rows[0]["ip"] if rows else None
+
+
+def user_detail(user_id: int) -> dict[str, Any] | None:
+    """Everything the app knows about one account, for the administrator's Users page."""
+    rows = _rows("SELECT id, email, name, is_admin, disabled, created_at, last_login_at, signup_ip, signup_agent, settings"
+                 " FROM users WHERE id = ?", (user_id,))
+    if not rows:
+        return None
+    user = rows[0]
+    try:
+        settings = json.loads(user.pop("settings") or "{}")
+    except ValueError:
+        settings = {}
+    user["is_admin"], user["disabled"] = bool(user["is_admin"]), bool(user["disabled"])
+    now = time.time()
+    sessions = _rows("SELECT created_at, expires_at, ip, COALESCE(NULLIF(last_ip, ''), ip) AS last_ip, agent,"
+                     " COALESCE(last_seen_at, created_at) AS last_seen_at FROM sessions WHERE user_id = ? AND expires_at > ?"
+                     " ORDER BY COALESCE(last_seen_at, created_at) DESC", (user_id, now))
+    events = _rows("SELECT ts, kind, ip, agent, detail FROM user_events WHERE user_id = ? ORDER BY id DESC LIMIT 200", (user_id,))
+    counts = {r["kind"]: r["n"] for r in _rows("SELECT kind, COUNT(*) AS n FROM user_events WHERE user_id = ? GROUP BY kind", (user_id,))}
+
+    # every address this account was seen from, with how often and when
+    addresses: dict[str, dict[str, Any]] = {}
+
+    def saw(ip: str | None, ts: float | None, what: str) -> None:
+        if not ip:
+            return
+        item = addresses.setdefault(ip, {"ip": ip, "times": 0, "first": ts, "last": ts, "used_for": []})
+        item["times"] += 1
+        if ts:
+            item["first"] = min(item["first"] or ts, ts)
+            item["last"] = max(item["last"] or ts, ts)
+        if what not in item["used_for"]:
+            item["used_for"].append(what)
+
+    saw(user.get("signup_ip"), user["created_at"], "sign-up")
+    for s in sessions:
+        saw(s["ip"], s["created_at"], "sign-in")
+        if s["last_ip"] != s["ip"]:
+            saw(s["last_ip"], s["last_seen_at"], "browsing")
+    for e in events:
+        saw(e["ip"], e["ts"], {"signup": "sign-up", "login": "sign-in", "login_failed": "wrong password"}.get(e["kind"], e["kind"]))
+
+    # other accounts seen from the same addresses: the same person twice, or people who share a network
+    shared: dict[int, dict[str, Any]] = {}
+    for ip in addresses:
+        for row in _rows(
+                "SELECT DISTINCT u.id, u.email, u.name FROM users u WHERE u.id != ? AND (u.signup_ip = ?"
+                " OR u.id IN (SELECT user_id FROM sessions WHERE ip = ? OR last_ip = ?)"
+                " OR u.id IN (SELECT user_id FROM user_events WHERE ip = ?))", (user_id, ip, ip, ip, ip)):
+            shared.setdefault(row["id"], {**row, "ips": []})["ips"].append(ip)
+
+    subs = user_subscriptions(user_id)
+    results = {r["status"]: r["n"] for r in _rows("SELECT status, COUNT(*) AS n FROM signal_results WHERE user_id = ? GROUP BY status", (user_id,))}
+    last_signals = _rows("SELECT r.ts, r.status, r.qty, r.detail, s.symbol, s.side FROM signal_results r JOIN signals s ON s.id = r.signal_id"
+                         " WHERE r.user_id = ? ORDER BY r.ts DESC LIMIT 15", (user_id,))
+    return {
+        "user": user,
+        "country": settings.get("COUNTRY") or None,
+        "trading_paused": bool(settings.get("TRADING_PAUSED")),
+        "dry_run": settings.get("DRY_RUN"),
+        "trading_account": settings.get("ACCOUNT_NUMBER") or settings.get("ROBINHOOD_ACCOUNT_NUMBER") or None,
+        "sessions": sessions,
+        "events": events,
+        "event_counts": counts,
+        "addresses": sorted(addresses.values(), key=lambda a: a["last"] or 0, reverse=True),
+        "same_address": list(shared.values()),
+        "subscriptions": subs,
+        "signal_results": results,
+        "last_signals": last_signals,
+        "last_seen_at": max([s["last_seen_at"] for s in sessions], default=None),
+    }
 
 
 def delete_session(token: str | None) -> None:
@@ -809,6 +960,20 @@ def add_signal_result(signal_id: int, user_id: int, status: str, qty: float | No
                       order_id: int | None = None, detail: str | None = None) -> None:
     _run("INSERT INTO signal_results (signal_id, user_id, status, qty, order_id, detail, ts) VALUES (?,?,?,?,?,?,?)",
          (signal_id, user_id, status, qty, order_id, detail, time.time()))
+
+
+def unfinished_signals() -> list[dict[str, Any]]:
+    """Signals that were accepted but never got an outcome (the server stopped in between)."""
+    return _rows("SELECT id, ts, symbol, side FROM signals WHERE status = 'received' ORDER BY id")
+
+
+def signal_result_users(signal_id: int) -> set[int]:
+    return {int(r["user_id"]) for r in _rows("SELECT user_id FROM signal_results WHERE signal_id = ?", (signal_id,))}
+
+
+def signal_result_counts(signal_id: int) -> dict[str, int]:
+    return {r["status"]: int(r["n"]) for r in
+            _rows("SELECT status, COUNT(*) AS n FROM signal_results WHERE signal_id = ? GROUP BY status", (signal_id,))}
 
 
 def list_signals(page: int = 1, size: int = 25) -> dict[str, Any]:

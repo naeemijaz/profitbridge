@@ -42,7 +42,15 @@ async def lifespan(_: FastAPI):
         log.warning("No account yet. Open the dashboard and create the first account (it becomes the administrator).")
     if config.TUNNEL_AUTOSTART:
         tunnel.start_tunnel()
+    try:
+        found = await webhook.recover_signals()     # a signal a restart interrupted is finished now, not lost
+        if found["resumed"] or found["missed"]:
+            log.warning("Signals interrupted by the last restart: %s finished now, %s too old (marked missed)",
+                        found["resumed"], found["missed"])
+    except Exception:  # noqa: BLE001 - never keep the app from starting
+        log.exception("Could not check for interrupted signals")
     yield
+    await webhook.drain_signals()                   # signals being traded right now finish first
     recorder.cancel()
     tunnel.stop_tunnel()
     for found in list(bridges.values()):

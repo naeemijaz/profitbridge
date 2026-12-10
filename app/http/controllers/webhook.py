@@ -92,15 +92,39 @@ async def webhook(request: Request, wait: bool = False):
                             detail="Same signal again within 15 seconds", payload=clean)
         return {"status": "ignored", "detail": "duplicate"}
 
+    # The signal is written to the database before TradingView gets its answer, so from here
+    # on it cannot be lost: if the server stops now, it is finished at the next start.
     signal_id = accounts.add_signal(symbol=symbol, side=side, price=price, ip=ip, status="received", payload=clean)
     log.info("Signal #%s from %s: %s %s", signal_id, ip, side.upper(), symbol)
-    task = asyncio.create_task(signals.run_signal(SIGNAL_CTX, signal_id, symbol, side))
-    _running_signals.add(task)
-    task.add_done_callback(_running_signals.discard)
+    task = start_signal(signal_id, symbol, side)
     if wait:  # for manual tests; TradingView gets its answer at once
-        counts = await asyncio.wait_for(asyncio.shield(task), timeout=60)
+        try:
+            counts = await asyncio.wait_for(asyncio.shield(task), timeout=150)
+        except asyncio.TimeoutError:        # still working in the background; the outcome is on the Tickers page
+            return {"status": "accepted", "signal_id": signal_id, "ticker": symbol, "side": side}
         return {"status": "done", "signal_id": signal_id, **counts}
     return {"status": "accepted", "signal_id": signal_id, "ticker": symbol, "side": side}
+
+
+def start_signal(signal_id: int, symbol: str, side: str, skip_users: set[int] | None = None) -> asyncio.Task:
+    """Trade a signal in the background. The task is kept in _running_signals so it is not
+    garbage-collected and so a shutdown can wait for it."""
+    task = asyncio.create_task(signals.run_signal(SIGNAL_CTX, signal_id, symbol, side, skip_users))
+    _running_signals.add(task)
+    task.add_done_callback(_running_signals.discard)
+    return task
+
+
+async def recover_signals() -> dict[str, int]:
+    """At start-up: finish signals a restart interrupted (see signals.recover_signals)."""
+    return await signals.recover_signals(SIGNAL_CTX, start_signal)
+
+
+async def drain_signals(seconds: float = 25) -> None:
+    """At shutdown: give signals that are being traded right now time to finish."""
+    if _running_signals:
+        log.info("Waiting for %s signal%s to finish before stopping", len(_running_signals), "" if len(_running_signals) == 1 else "s")
+        await asyncio.wait(set(_running_signals), timeout=seconds)
 
 
 

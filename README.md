@@ -604,7 +604,7 @@ Sign in at **https://profitbridge.ai**. `DASHBOARD_REMOTE=true` is set on the pr
 | **Robinhood** *or* **Groww** | Your broker connection and its live read-only data. The page follows your country |
 | **Settings** | Your account (name, password, sign out), country and broker, dry run, pause, safety limits, trading account, webhook secret. Administrators also see the server options |
 | **Tickers** | Administrators only: the ticker list and every signal and what happened in each account |
-| **Users** | Administrators only: the list of accounts, turn accounts off, allow or stop new accounts |
+| **Users** | Administrators only: the list of accounts (broker, last seen, last address), turn accounts off, allow or stop new accounts. Click a person for everything known about them, see [Who is this account?](#who-is-this-account) |
 | **Setup guide** | Administrators only: a checklist from fresh install to live trading, the webhook address and ready-to-copy alert messages (the same signal-secret messages as the Tickers page). On a PC it also has the tunnel controls and a connection check; on a hosted install (a real domain behind a proxy) the tunnel is hidden and refused, and the webhook address shown is always the site's own, `https://profitbridge.ai/webhook` |
 | **Order tester** | Administrators only: send a stock or option order through the same pipeline as an alert |
 | **Robinhood tools** / **Groww tools** | Administrators only: every tool the broker offers, with its arguments |
@@ -612,6 +612,28 @@ Sign in at **https://profitbridge.ai**. `DASHBOARD_REMOTE=true` is set on the pr
 The top bar always shows the trading mode, the broker connection, the **Pause** button and the theme switch.
 
 Pages update by themselves. The browser asks the bridge every 2 seconds whether anything changed (a new alert, a new order, a fill, a mode switch) and reloads the page data only then. No refresh is needed.
+
+### Who is this account?
+
+On **Users**, click a person (or **Details**). The page shows:
+
+- **Who this is**: email and email provider, the name they gave, when they joined, the address (IP) and browser they signed up with, last sign-in, last seen, how many browsers are signed in now, how many sign-ins succeeded and failed.
+- **What they set up**: country, broker connection (which Robinhood connection), trading account (last four characters), subscriptions, how many signals were placed / skipped / failed for them, orders.
+- **Addresses**: every address the account was seen from, what it was used for (sign-up, sign-in, wrong password, browsing), how often, first and last time. "Where is this?" opens ipinfo.io for that address (country, city, provider).
+- **Other accounts from the same address**: the same person twice, or people on one network.
+- **Signed in right now**, **Account history** (sign-up, every sign-in, every wrong password, sign-outs, password changes, changes by an administrator), **Subscriptions**, **Latest orders**, **Activity**.
+
+Addresses, browsers and the history are recorded from the version that added this page. An account created before it shows "Not recorded" for the sign-up address until that person signs in again. No password is ever stored or shown, and only administrators can open these pages. An administrator still cannot see another person's portfolio.
+
+### What happens to a signal
+
+Every alert TradingView sends is written down first (status **received**) and answered immediately; the trading happens after the answer. A signal always ends in one of: **done**, **ignored** (duplicate, market closed, nobody follows the ticker), **rejected** (wrong secret, unknown ticker), **error**, or **missed**.
+
+- A SELL that arrives while that person's BUY is still filling waits for the buy (up to 90 seconds) and then sells; it is not skipped.
+- If Robinhood or Groww does not answer a price or position request, it is asked again (3 tries) before the signal fails for that person.
+- If the app restarts in the middle of a signal, a signal younger than 3 minutes is finished after the restart, only for the people who were not served yet. An older one is marked **missed** with the reason; it is not traded late at a different price.
+- The same alert twice within 15 seconds is traded once. An alert `id`, if TradingView sends one, only blocks the same ticker and side.
+- A stop of the service waits up to 25 seconds for signals that are being traded.
 
 ### The Groww page
 

@@ -4138,7 +4138,7 @@
     }
 
     function paintSignals() {
-      const tone = (x) => (x.status === "rejected" ? "tone-red" : x.status === "ignored" ? "tone-gray" : x.failed ? "tone-amber" : x.status === "received" ? "tone-blue" : "tone-green");
+      const tone = (x) => (["rejected", "missed", "error"].includes(x.status) ? "tone-red" : x.status === "ignored" ? "tone-gray" : x.failed ? "tone-amber" : x.status === "received" ? "tone-blue" : "tone-green");
       put(clear(signalBox), card("Signals", "Every alert TradingView sent and what happened", h("div", { class: "card-body flush" },
         dataTable({ rows: sig.items, onRow: (x) => showSignal(x.id), empty: emptyState("No signals yet", "Signals appear here the moment TradingView sends them.", "clock"), columns: [
           { label: "Time", render: (x) => fmtTime(x.ts) },
@@ -4178,29 +4178,71 @@
   };
 
   // ---------------------------------------------------------------- Users (administrator)
+  // ---- Users (administrator): the list, and for each person everything that helps to know who it is
+  // What a browser says about itself, in a few words: "Chrome 131 on Windows".
+  function uaText(ua) {
+    ua = String(ua || "");
+    if (!ua) return "";
+    const m = (re) => { const x = ua.match(re); return x ? x[1] : ""; };
+    let browser = "";
+    if (/bot|crawl|spider|curl|wget|python|httpx|headless|postman|okhttp|go-http/i.test(ua)) browser = "A script or bot";
+    else if (/Edg\//.test(ua)) browser = `Edge ${m(/Edg\/(\d+)/)}`;
+    else if (/OPR\//.test(ua)) browser = `Opera ${m(/OPR\/(\d+)/)}`;
+    else if (/SamsungBrowser\//.test(ua)) browser = `Samsung Internet ${m(/SamsungBrowser\/(\d+)/)}`;
+    else if (/Firefox\//.test(ua)) browser = `Firefox ${m(/Firefox\/(\d+)/)}`;
+    else if (/CriOS\//.test(ua)) browser = `Chrome ${m(/CriOS\/(\d+)/)}`;
+    else if (/Chrome\//.test(ua)) browser = `Chrome ${m(/Chrome\/(\d+)/)}`;
+    else if (/Safari\//.test(ua)) browser = `Safari ${m(/Version\/(\d+)/)}`;
+    let os = "";
+    if (/Windows NT 10/.test(ua)) os = "Windows";
+    else if (/Windows/.test(ua)) os = "Windows (old)";
+    else if (/iPhone/.test(ua)) os = "iPhone";
+    else if (/iPad/.test(ua)) os = "iPad";
+    else if (/Android/.test(ua)) os = `Android ${m(/Android (\d+)/)}`.trim();
+    else if (/Mac OS X/.test(ua)) os = "Mac";
+    else if (/CrOS/.test(ua)) os = "Chromebook";
+    else if (/Linux/.test(ua)) os = "Linux";
+    const text = [browser.trim(), os].filter(Boolean).join(" on ");
+    return text || ua.slice(0, 60);
+  }
+  const uaCell = (ua) => (ua ? h("span", { title: ua }, uaText(ua)) : null);
+  const privateIp = (ip) => /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|localhost$|dashboard$)/.test(String(ip || ""));
+  // An address, with a link that shows where in the world it is (opens a lookup site in a new tab).
+  const ipCell = (ip) => (!ip ? null : h("span", { class: "ip-cell" }, h("span", { class: "mono" }, ip),
+    privateIp(ip) ? h("span", { class: "muted small" }, " this network")
+      : h("a", { class: "small", href: `https://ipinfo.io/${encodeURIComponent(ip)}`, target: "_blank", rel: "noopener noreferrer", title: "Country, city and provider of this address" }, "Where is this?")));
+  const EVENT_WORDS = { signup: ["Created the account", "tone-indigo"], login: ["Signed in", "tone-green"], login_failed: ["Sign-in failed", "tone-red"],
+    logout: ["Signed out", "tone-gray"], password: ["Changed the password", "tone-amber"], admin: ["Changed by an administrator", "tone-amber"] };
+
   RENDER.users = async (root) => {
+    if (state.userDetail) return showUser(root, state.userDetail);
     const d = await api("/api/admin/users");
     const change = async (u, body, done) => {
       try { await api(`/api/admin/users/${u.id}`, { method: "POST", body }); toast(done); route(); }
       catch (e) { toast(e.message, "error"); }
     };
+    const open = (u) => { state.userDetail = u.id; route(); };
     const signupSwitch = switchInput(!!d.signup_allowed, async (v, input) => {
       try { await api("/api/settings", { method: "POST", body: { values: { ALLOW_SIGNUP: v } } }); toast(v ? "Anyone can create an account" : "New accounts are turned off"); }
       catch (e) { input.checked = !v; toast(e.message, "error"); }
     }, "Allow new accounts");
     put(clear(root),
-      h("div", { class: "page-head" }, h("div", null, h("p", null, "Everyone with an account. Each person chooses their own country, has an own broker connection (Robinhood or Groww), webhook secret, settings and history."))),
+      h("div", { class: "page-head" }, h("div", null, h("p", null, "Everyone with an account. Click a person to see who they are: where they signed up and sign in from, their browser, what they connected and everything they did."))),
       card("New accounts", null, h("div", { class: "card-body" },
         h("div", { class: "setting-row" }, h("div", { class: "info" }, h("b", null, "Allow new accounts"), h("span", null, "On: anyone who can open this app can create an account on the sign-in page.")),
           h("div", { class: "control" }, signupSwitch)))),
-      h("div", { class: "section-gap" }, card("Accounts", `${d.users.length} in total`, h("div", { class: "card-body flush" }, dataTable({ rows: d.users, columns: [
+      h("div", { class: "section-gap" }, card("Accounts", `${d.users.length} in total`, h("div", { class: "card-body flush" }, dataTable({ rows: d.users, onRow: open, columns: [
         { label: "Person", render: (u) => [h("b", null, u.name || u.email.split("@")[0]), h("div", { class: "sub" }, u.email)] },
         { label: "Role", render: (u) => h("span", { class: `badge ${u.is_admin ? "tone-indigo" : "tone-gray"}` }, u.is_admin ? "Administrator" : "Member") },
-        { label: "Robinhood", render: (u) => h("span", { class: `badge ${u.robinhood_connected ? "tone-green" : "tone-gray"}` }, u.robinhood_connected ? "Connected" : "Not connected") },
+        { label: "Broker", render: (u) => [h("span", { class: `badge ${u.broker_connected ? "tone-green" : "tone-gray"}` }, u.broker_connected ? `${u.broker_label} connected` : "Not connected"),
+          u.subscriptions ? h("div", { class: "sub" }, `${u.subscriptions} subscription${u.subscriptions === 1 ? "" : "s"}`) : null] },
         { label: "Status", render: (u) => h("span", { class: `badge ${u.disabled ? "tone-red" : "tone-green"}` }, u.disabled ? "Turned off" : "Active") },
         { label: "Joined", render: (u) => fmtTime(u.created_at) },
-        { label: "Last sign-in", render: (u) => (u.last_login_at ? rel(u.last_login_at) : "Never") },
-        { label: "", cls: "num", render: (u) => (u.id === d.me ? h("span", { class: "muted small" }, "This is you") : h("div", { class: "btn-row", style: { justifyContent: "flex-end" } },
+        { label: "Last seen", render: (u) => [u.last_seen_at ? rel(u.last_seen_at) : (u.last_login_at ? rel(u.last_login_at) : "Never"),
+          u.last_ip ? h("div", { class: "sub mono" }, u.last_ip) : null] },
+        { label: "", cls: "num", render: (u) => h("div", { class: "btn-row", style: { justifyContent: "flex-end" }, onclick: (e) => e.stopPropagation() },
+          h("button", { class: "btn sm", onclick: () => open(u) }, icon("eye"), "Details"),
+          u.id === d.me ? h("span", { class: "muted small" }, "This is you") : [
           h("button", { class: "btn sm", onclick: async () => {
             if (!u.is_admin && !(await confirmModal({ title: `Make ${u.email} an administrator?`, text: "Administrators can see the user list, turn accounts off and change server settings. They cannot see other people's portfolios.", confirmLabel: "Make administrator" }))) return;
             change(u, { is_admin: !u.is_admin }, u.is_admin ? "Administrator rights removed" : "Now an administrator");
@@ -4208,9 +4250,131 @@
           h("button", { class: `btn sm ${u.disabled ? "" : "close-pos"}`, onclick: async () => {
             if (!u.disabled && !(await confirmModal({ title: `Turn off ${u.email}?`, text: "This person is signed out and cannot sign in. Their TradingView alerts are refused. Their data is kept and nothing is changed at Robinhood.", confirmLabel: "Turn off account", danger: true }))) return;
             change(u, { disabled: !u.disabled }, u.disabled ? "Account turned on" : "Account turned off");
-          } }, u.disabled ? "Turn on" : "Turn off"))) },
+          } }, u.disabled ? "Turn on" : "Turn off")]) },
       ] })))));
   };
+
+  // One person: who they are, where they come from and what they did.
+  async function showUser(root, id) {
+    const back = () => { state.userDetail = null; route(); };
+    let d;
+    try { d = await api(`/api/admin/users/${id}`); }
+    catch (e) { put(clear(root), h("button", { class: "btn sm", onclick: back }, "← All accounts"), errorBox(e)); return; }
+    const u = d.user;
+    const b = d.broker || {};
+    const failed = (d.event_counts || {}).login_failed || 0;
+    const logins = (d.event_counts || {}).login || 0;
+    const domain = String(u.email).split("@")[1] || "";
+    const rhWays = (b.robinhood || []).map((w) => (w === "login" ? "email and password" : "Agentic"));
+    const connection = b.groww && b.country === "IN" ? "Groww connected" : rhWays.length ? `Robinhood connected (${rhWays.join(" + ")})` : "Nothing connected";
+    const orderTotal = Object.values(d.orders || {}).reduce((a, n) => a + n, 0);
+    const liveOrders = Object.entries(d.orders || {}).filter(([k]) => k.startsWith("live:")).reduce((a, [, n]) => a + n, 0);
+    const sr = d.signal_results || {};
+    const noAddresses = !(d.addresses || []).length;
+
+    const who = card("Who this is", null, h("div", { class: "card-body" }, kv([
+      ["Email", h("span", null, h("span", { class: "mono" }, u.email), " ", h("button", { class: "btn sm ghost", onclick: () => copyText(u.email, "Email copied") }, icon("copy")))],
+      ["Email provider", domain ? h("a", { href: `https://${domain}`, target: "_blank", rel: "noopener noreferrer" }, domain) : null],
+      ["Name given", u.name || null],
+      ["Joined", `${fmtFull(u.created_at)} (${rel(u.created_at)})`],
+      ["Signed up from", u.signup_ip ? ipCell(u.signup_ip) : h("span", { class: "muted" }, "Not recorded (the account is older than this feature)")],
+      ["Signed up with", u.signup_agent ? uaCell(u.signup_agent) : null],
+      ["Last sign-in", u.last_login_at ? `${fmtFull(u.last_login_at)} (${rel(u.last_login_at)})` : "Never"],
+      ["Last seen", d.last_seen_at ? `${fmtFull(d.last_seen_at)} (${rel(d.last_seen_at)})` : h("span", { class: "muted" }, "Not signed in on any browser right now")],
+      ["Signed in on", `${d.sessions.length} browser${d.sessions.length === 1 ? "" : "s"} right now`],
+      ["Sign-ins recorded", logins || failed ? `${logins} successful, ${failed} failed` : null],
+    ], true)));
+
+    const doing = card("What they set up", null, h("div", { class: "card-body" }, kv([
+      ["Country", b.country_chosen ? `${b.country_label} (${b.broker_label})` : h("span", { class: "muted" }, "Not chosen yet (stopped at the first screen)")],
+      ["Broker", connection],
+      ["Trading account", d.trading_account ? h("span", { class: "mono" }, `…${String(d.trading_account).slice(-4)}`) : null],
+      ["Subscriptions", d.subscriptions.length ? d.subscriptions.map((x) => x.symbol).join(", ") : "None"],
+      ["Signals traded for them", sr.placed || sr.skipped || sr.failed ? `${sr.placed || 0} placed, ${sr.skipped || 0} skipped, ${sr.failed || 0} failed` : "None"],
+      ["Orders", orderTotal ? `${orderTotal} in total, ${liveOrders} live` : "None"],
+      ["Auto trading", d.trading_paused ? "Paused by them" : null],
+      ["First activity", d.first_activity ? fmtFull(d.first_activity) : null],
+      ["Latest activity", d.last_activity ? `${fmtFull(d.last_activity)} (${rel(d.last_activity)})` : null],
+    ], true)));
+
+    const addresses = card("Addresses", "Every internet address this account was seen from", h("div", { class: "card-body flush" },
+      dataTable({ rows: d.addresses, empty: emptyState("No address recorded yet", "This account has not signed in since ProfitBridge started keeping addresses. The next sign-in appears here.", "globe"), columns: [
+        { label: "Address", render: (x) => ipCell(x.ip) },
+        { label: "Used for", render: (x) => x.used_for.join(", ") },
+        { label: "Times", cls: "num", render: (x) => num(x.times) },
+        { label: "First seen", render: (x) => (x.first ? fmtTime(x.first) : null) },
+        { label: "Last seen", render: (x) => (x.last ? rel(x.last) : null) },
+      ] })));
+
+    const same = (d.same_address || []).length ? card("Other accounts from the same address", "The same person twice, or people on one network", h("div", { class: "card-body flush" },
+      dataTable({ rows: d.same_address, onRow: (x) => { state.userDetail = x.id; route(); }, columns: [
+        { label: "Person", render: (x) => [h("b", null, x.name || x.email.split("@")[0]), h("div", { class: "sub" }, x.email)] },
+        { label: "Shared address", render: (x) => h("span", { class: "mono" }, x.ips.join(", ")) },
+      ] }))) : null;
+
+    const sessions = card("Signed in right now", "Each browser that holds a sign-in", h("div", { class: "card-body flush" },
+      dataTable({ rows: d.sessions, empty: emptyState("Not signed in anywhere", "They signed out, or the sign-in expired.", "clock"), columns: [
+        { label: "Signed in", render: (x) => fmtTime(x.created_at) },
+        { label: "Last active", render: (x) => rel(x.last_seen_at) },
+        { label: "Address", render: (x) => ipCell(x.last_ip || x.ip) },
+        { label: "Browser", render: (x) => uaCell(x.agent) || h("span", { class: "muted" }, "Not recorded yet") },
+      ] })));
+
+    const history = card("Account history", "Sign-up, every sign-in and wrong password, sign-outs", h("div", { class: "card-body flush" },
+      dataTable({ rows: d.events, compact: true, empty: emptyState("Nothing recorded yet", "History starts with this version. Their next sign-in is the first line.", "clock"), columns: [
+        { label: "Time", render: (x) => fmtTime(x.ts) },
+        { label: "What", render: (x) => { const [text, tone] = EVENT_WORDS[x.kind] || [x.kind, "tone-gray"]; return h("span", { class: `badge ${tone}` }, text); } },
+        { label: "Address", render: (x) => ipCell(x.ip) },
+        { label: "Browser", render: (x) => uaCell(x.agent) },
+        { label: "More", render: (x) => x.detail || null },
+      ] })));
+
+    const subs = d.subscriptions.length ? card("Subscriptions", null, h("div", { class: "card-body flush" },
+      dataTable({ rows: d.subscriptions, compact: true, columns: [
+        { label: "Ticker", render: (x) => h("b", null, x.symbol) },
+        { label: "Money", cls: "num", render: (x) => money(x.capital) },
+        { label: "Now", render: (x) => ({ flat: "Waiting for a buy", long: `Holding ${num(x.qty)}`, buying: "Buying", selling: "Selling" }[x.state] || x.state) },
+        { label: "Account", render: (x) => (x.account ? h("span", { class: "mono" }, `…${String(x.account).slice(-4)}`) : null) },
+        { label: "Trades", cls: "num", render: (x) => num(x.trades) },
+        { label: "Profit", cls: "num", render: (x) => h("span", { class: `num-${toneOf(x.realized)}` }, signedMoney(x.realized)) },
+        { label: "Since", render: (x) => fmtTime(x.created_at) },
+      ] }))) : null;
+
+    const orders = (d.last_orders || []).length ? card("Latest orders", `${orderTotal} in total`, h("div", { class: "card-body flush" },
+      dataTable({ rows: d.last_orders, compact: true, columns: [
+        { label: "Time", render: (x) => fmtTime(x.ts) },
+        { label: "Order", render: (x) => [sideCell(x.side), ` ${num(x.qty)} ${x.symbol || ""}`] },
+        { label: "From", render: (x) => x.source },
+        { label: "Kind", render: (x) => h("span", { class: `badge ${x.live ? "tone-indigo" : "tone-gray"}` }, x.live ? "Live" : "Test") },
+        { label: "Result", render: (x) => statusBadge(x.status) },
+        { label: "Problem", render: (x) => (x.error ? h("span", { class: "small" }, String(x.error).slice(0, 90)) : null) },
+      ] }))) : null;
+
+    const activity = card("Activity", "The latest things that happened in this account", h("div", { class: "card-body flush" },
+      dataTable({ rows: d.activity, compact: true, empty: emptyState("No activity", "Nothing has happened in this account yet.", "activity"), columns: [
+        { label: "Time", render: (x) => fmtTime(x.ts) },
+        { label: "", render: (x) => (x.level === "INFO" ? null : h("span", { class: `badge ${x.level === "WARNING" ? "tone-amber" : "tone-red"}` }, x.level === "WARNING" ? "Note" : "Error")) },
+        { label: "What happened", render: (x) => h("span", { class: "small" }, x.message) },
+      ] })));
+
+    put(clear(root),
+      h("div", { class: "user-head" },
+        h("button", { class: "btn sm", onclick: back }, "← All accounts"),
+        h("div", { class: "grow" }, h("h2", null, u.name || u.email.split("@")[0]), h("div", { class: "small muted" }, `Account #${u.id} · ${u.email}`)),
+        h("span", { class: `badge ${u.is_admin ? "tone-indigo" : "tone-gray"}` }, u.is_admin ? "Administrator" : "Member"),
+        h("span", { class: `badge ${u.disabled ? "tone-red" : "tone-green"}` }, u.disabled ? "Turned off" : "Active")),
+      noAddresses ? h("div", { class: "banner blue" }, icon("info"), h("div", { class: "grow text" },
+        h("b", null, "Little is known about this account so far. "), "It was created before ProfitBridge kept addresses and browsers. Everything is recorded from their next sign-in on.")) : null,
+      h("div", { class: "grid two section-gap" }, who, doing),
+      h("div", { class: "section-gap" }, addresses),
+      same ? h("div", { class: "section-gap" }, same) : null,
+      h("div", { class: "section-gap" }, sessions),
+      h("div", { class: "section-gap" }, history),
+      subs ? h("div", { class: "section-gap" }, subs) : null,
+      orders ? h("div", { class: "section-gap" }, orders) : null,
+      h("div", { class: "section-gap" }, activity));
+    window.scrollTo({ top: 0 });
+  }
 
   RENDER.settings = async (root) => {
     const [s, tpl] = await Promise.all([api("/api/settings"), api("/api/templates")]);

@@ -96,6 +96,8 @@ async def guard(request: Request) -> None:
     if user is None:
         raise HTTPException(status_code=401, detail="Sign in first")
     accounts.current.set(user)
+    # when and from where this browser was last active (written at most once a minute)
+    accounts.touch_session(request.cookies.get(COOKIE_NAME), _client_ip(request), _user_agent(request))
 
 
 async def admin_only(request: Request) -> None:
@@ -135,8 +137,12 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
+def _user_agent(request: Request) -> str:
+    return (request.headers.get("user-agent") or "")[:300]
+
+
 def _session_response(request: Request, user: accounts.User, body: dict[str, Any]) -> JSONResponse:
-    token = accounts.create_session(user, _client_ip(request))
+    token = accounts.create_session(user, _client_ip(request), _user_agent(request))
     response = JSONResponse(body)
     secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
     response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="strict", secure=secure,

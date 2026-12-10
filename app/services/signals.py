@@ -40,7 +40,14 @@ from app.models import database as db
 from app.services import orders
 from app.brokers import robinhood as rh_client
 
+from app.brokers.robinhood import LoginRequired
+
 log = logging.getLogger("bridge.signals")
+
+SETTLE_SECONDS = 90         # how long a signal waits for the order of the signal before it
+READ_TRIES = 3              # reading the price / the position before an order: tries ...
+READ_PAUSE_SECONDS = 2      # ... and the pause between them
+RECOVER_SECONDS = 180       # a signal interrupted by a restart is still traded if it is younger than this
 
 # ----------------------------------------------------------------------------- market sessions (New York time)
 # Robinhood: regular 9:30-16:00, extended 7:00-9:30 and 16:00-20:00, 24 hour market 20:00-7:00
@@ -138,6 +145,9 @@ class SignalError(ValueError):
 
 
 def read_alert(payload: dict[str, Any]) -> tuple[str, str, float | None]:
+    # "Ticker", "SIDE" ... : the names are read without caring about capitals, so an alert
+    # typed a little differently in TradingView is still understood
+    payload = {str(k).strip().lower(): v for k, v in payload.items()}
     raw = str(payload.get("ticker") or payload.get("symbol") or "").strip().upper().split(":")[-1]
     if not accounts.TICKER_RE.match(raw):
         raise SignalError(f"bad ticker {raw!r}")
@@ -151,19 +161,27 @@ def read_alert(payload: dict[str, Any]) -> tuple[str, str, float | None]:
     return raw, side, price
 
 
-_recent: dict[tuple[str, str], float] = {}
-DUPLICATE_SECONDS = 15
+_recent: dict[tuple, float] = {}
+DUPLICATE_SECONDS = 15          # the same ticker and side again this soon is the same alert sent twice
+DUPLICATE_ID_SECONDS = 600      # the same alert id for the same ticker and side
 
 
 def duplicate(symbol: str, side: str, alert_id: str | None) -> bool:
-    """TradingView sometimes sends the same alert twice. Same ticker and side within 15 s is dropped."""
+    """TradingView sometimes sends the same alert twice. Dropped as a repeat:
+
+      * the same ticker and side within 15 seconds
+      * the same alert "id" for the same ticker and side within 10 minutes
+
+    The id is tied to the ticker and the side on purpose: an alert message with a fixed id
+    (not {{timenow}}) must never make the opposite signal, or another ticker, look like a repeat.
+    """
     now = time.time()
-    for key in [k for k, t in _recent.items() if now - t > 3600]:
+    for key in [k for k, t in _recent.items() if now - t > DUPLICATE_ID_SECONDS]:
         del _recent[key]
-    keys = [(symbol, side)] + ([("id", alert_id)] if alert_id else [])
-    if any(k in _recent and (k[0] == "id" or now - _recent[k] < DUPLICATE_SECONDS) for k in keys):
+    keys = [((symbol, side), DUPLICATE_SECONDS)] + ([(("id", alert_id, symbol, side), DUPLICATE_ID_SECONDS)] if alert_id else [])
+    if any(key in _recent and now - _recent[key] < window for key, window in keys):
         return True
-    for key in keys:
+    for key, _ in keys:
         _recent[key] = now
     return False
 
@@ -189,6 +207,12 @@ def _quote_from(data: dict[str, Any], symbol: str, walk) -> dict[str, float]:
                 if value and value > 0 and name not in quote:
                     quote[name] = value
     return quote
+
+
+def _reference_price(quote: dict[str, float], side: str, session: str) -> float | None:
+    """The price the order size is worked out from: the ask for a buy, the bid for a sell,
+    otherwise the last trade of this session."""
+    return quote.get("ask" if side == "buy" else "bid") or quote.get("extended" if session != "regular_hours" else "last") or quote.get("last")
 
 
 def _held_shares(data: dict[str, Any], symbol: str, walk) -> float | None:
@@ -221,36 +245,63 @@ async def trade_for_subscription(ctx: dict[str, Any], bridge, sub: dict[str, Any
         return {"status": "skipped", "detail": "Auto trading is paused by this person"}
     if not sub["active"]:
         return {"status": "skipped", "detail": "This subscription is paused"}
+
+    # A signal can arrive while the order of the signal before it is still on its way: a SELL
+    # seconds after the BUY, or a new BUY right behind a SELL. Skipping it would lose the signal
+    # (and could leave a position open), so it waits here until that order has finished.
+    waiting_for = {"sell": "buying", "buy": "selling"}[side]
+    if sub["state"] == waiting_for:
+        log.info("Signal #%s: %s %s waits for the %s order before it", signal_id, side.upper(), symbol,
+                 "buy" if waiting_for == "buying" else "sell")
+        deadline = time.monotonic() + SETTLE_SECONDS
+        while sub["state"] == waiting_for and time.monotonic() < deadline:
+            bridge.track_soon()                     # look at the working order now, not at the next round
+            await asyncio.sleep(1)
+            sub = accounts.get_subscription(sub["user_id"], symbol) or sub
+        if sub["state"] == waiting_for:
+            before = "buy" if waiting_for == "buying" else "sell"
+            return {"status": "failed", "detail": f"The {before} order before this signal was still working after "
+                                                  f"{SETTLE_SECONDS} seconds, so this {side.upper()} was not placed. Check the position."}
     if side == "buy" and sub["state"] != "flat":
         return {"status": "skipped", "detail": "Already holding (or an order is still working)"}
     if side == "sell" and sub["state"] != "long":
-        return {"status": "skipped", "detail": "Nothing to sell" if sub["state"] == "flat" else "The buy order is still working"}
+        return {"status": "skipped", "detail": {"flat": "Nothing to sell", "selling": "A sell order is already working"}.get(sub["state"], "The buy order is still working")}
     session = market_session_for(market)
     if session == "closed":
         return {"status": "skipped", "detail": "Market closed"}
 
     walk = ctx["walk"]
-    try:
-        # Every subscription trades in the account chosen for it. One made before that choice
-        # existed uses the trading account, and keeps it from now on.
-        account = sub.get("account")
-        if not account:
-            account = await ctx["resolve_account"](bridge.rh)
-            accounts.update_subscription(sub["id"], account=account)
-        quote_data = rh_client.result_to_dict(await bridge.rh.call_tool("get_equity_quotes", {"symbols": [symbol]}))
-        quote = _quote_from(quote_data, symbol, walk)
-        if side == "sell":
-            held = _held_shares(rh_client.result_to_dict(await bridge.rh.call_tool(
-                "get_equity_positions", {"account_number": account, "nonzero": True})), symbol, walk)
-        else:
-            held = None
-    except Exception as exc:  # noqa: BLE001
-        leaf = ctx["leaf"](exc)
-        return {"status": "failed", "detail": f"Could not read {brokers.broker_label()}: {leaf}"}
-
-    reference = quote.get("ask" if side == "buy" else "bid") or quote.get("extended" if session != "regular_hours" else "last") or quote.get("last")
-    if not reference:
-        return {"status": "failed", "detail": f"No price for {symbol} right now"}
+    # Reading the price and the position sends nothing, so a hiccup at the broker is simply
+    # tried again instead of losing the signal.
+    account, quote, held, problem = sub.get("account"), {}, None, ""
+    for attempt in range(1, READ_TRIES + 1):
+        try:
+            # Every subscription trades in the account chosen for it. One made before that choice
+            # existed uses the trading account, and keeps it from now on.
+            if not account:
+                account = await ctx["resolve_account"](bridge.rh)
+                accounts.update_subscription(sub["id"], account=account)
+            quote_data = rh_client.result_to_dict(await bridge.rh.call_tool("get_equity_quotes", {"symbols": [symbol]}))
+            quote = _quote_from(quote_data, symbol, walk)
+            if side == "sell":
+                positions = rh_client.result_to_dict(await bridge.rh.call_tool(
+                    "get_equity_positions", {"account_number": account, "nonzero": True}))
+                if positions.get("is_error"):
+                    raise RuntimeError(str((positions.get("content") or ["positions could not be read"])[0])[:200])
+                held = _held_shares(positions, symbol, walk)
+            problem = "" if _reference_price(quote, side, session) else f"No price for {symbol} right now"
+        except LoginRequired as exc:
+            return {"status": "failed", "detail": f"Could not read {brokers.broker_label()}: {exc}"}
+        except Exception as exc:  # noqa: BLE001
+            problem = f"Could not read {brokers.broker_label()}: {ctx['leaf'](exc)}"
+        if not problem:
+            break
+        if attempt < READ_TRIES:
+            log.info("Signal #%s: %s (try %s of %s), trying again", signal_id, problem, attempt, READ_TRIES)
+            await asyncio.sleep(READ_PAUSE_SECONDS)
+    if problem:
+        return {"status": "failed", "detail": problem}
+    reference = _reference_price(quote, side, session)
 
     whole_only = not brokers.info()["fractional"]
     if side == "buy":
@@ -295,11 +346,66 @@ async def trade_for_subscription(ctx: dict[str, Any], bridge, sub: dict[str, Any
 
 
 # ----------------------------------------------------------------------------- the whole signal
-async def run_signal(ctx: dict[str, Any], signal_id: int, symbol: str, side: str) -> dict[str, int]:
+async def run_signal(ctx: dict[str, Any], signal_id: int, symbol: str, side: str,
+                     skip_users: set[int] | None = None) -> dict[str, int]:
+    """Trade one accepted signal in every account that follows the ticker. Whatever happens, the
+    signal ends with a recorded outcome: it is never left as "received"."""
+    try:
+        return await _run_signal(ctx, signal_id, symbol, side, skip_users or set())
+    except asyncio.CancelledError:
+        # The server is stopping. The signal stays "received"; recover_signals() picks it up
+        # when ProfitBridge starts again.
+        log.warning("Signal #%s %s %s was interrupted by a shutdown", signal_id, side.upper(), symbol)
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Signal #%s %s %s stopped with an error", signal_id, side.upper(), symbol)
+        accounts.finish_signal(signal_id, "error", f"{type(exc).__name__}: {exc}", 0, 0, 0)
+        return {"placed": 0, "skipped": 0, "failed": 0}
+
+
+async def recover_signals(ctx: dict[str, Any], start) -> dict[str, int]:
+    """Called once when ProfitBridge starts. A signal that was accepted but not finished (the
+    server restarted or crashed in that moment) is not lost:
+
+      * younger than RECOVER_SECONDS: it is traded now, in every account that has no recorded
+        result for it yet (an account whose order already went out is recognised and left alone)
+      * older: the price has moved on, so it is not traded; it is marked "missed" so it shows
+        on the Tickers page instead of silently staying "received"
+
+    `start(signal_id, symbol, side, skip_users)` starts the signal the way the webhook does.
+    """
+    out = {"resumed": 0, "missed": 0}
+    now = time.time()
+    for row in accounts.unfinished_signals():
+        age = now - float(row["ts"])
+        if not row.get("symbol") or row.get("side") not in ("buy", "sell"):
+            accounts.finish_signal(row["id"], "error", "The signal record was incomplete", 0, 0, 0)
+            continue
+        if age <= RECOVER_SECONDS:
+            done = accounts.signal_result_users(row["id"])
+            log.warning("Signal #%s %s %s was interrupted by a restart %.0f s ago: finishing it now (%s account%s already done)",
+                        row["id"], str(row["side"]).upper(), row["symbol"], age, len(done), "" if len(done) == 1 else "s")
+            start(row["id"], row["symbol"], row["side"], done)
+            out["resumed"] += 1
+        else:
+            results = accounts.signal_result_counts(row["id"])
+            accounts.finish_signal(row["id"], "missed",
+                                   f"ProfitBridge restarted while this signal was being handled, {int(age // 60)} min before it "
+                                   "came back. Too old to trade safely. Check the positions of this ticker.",
+                                   results.get("placed", 0), results.get("skipped", 0), results.get("failed", 0))
+            log.error("Signal #%s %s %s was interrupted by a restart and is too old to trade (%d min). Marked as missed.",
+                      row["id"], str(row["side"]).upper(), row["symbol"], int(age // 60))
+            out["missed"] += 1
+    return out
+
+
+async def _run_signal(ctx: dict[str, Any], signal_id: int, symbol: str, side: str, skip_users: set[int]) -> dict[str, int]:
     ticker = accounts.get_ticker(symbol) or {}
     market = ticker.get("market") or "US"
-    subs = accounts.subscribers(symbol, market=market)
+    subs = [s for s in accounts.subscribers(symbol, market=market) if s["user_id"] not in skip_users]
     counts = {"placed": 0, "skipped": 0, "failed": 0}
+    for status, n in accounts.signal_result_counts(signal_id).items():      # results from before a restart
+        counts[status] = counts.get(status, 0) + n
 
     async def one(sub: dict[str, Any]) -> None:
         user = accounts.get_user(sub["user_id"])
@@ -321,7 +427,8 @@ async def run_signal(ctx: dict[str, Any], signal_id: int, symbol: str, side: str
         accounts.add_signal_result(signal_id, sub["user_id"], result["status"], result.get("qty"), result.get("order_id"), result.get("detail"))
 
     await asyncio.gather(*(one(sub) for sub in subs))
-    summary = f"{counts['placed']} placed, {counts['skipped']} skipped, {counts['failed']} failed" if subs else "Nobody follows this ticker yet"
+    anybody = bool(subs) or any(counts.values())
+    summary = f"{counts['placed']} placed, {counts['skipped']} skipped, {counts['failed']} failed" if anybody else "Nobody follows this ticker yet"
     accounts.finish_signal(signal_id, "done", summary, counts["placed"], counts["skipped"], counts["failed"])
     log.info("Signal #%s %s %s: %s", signal_id, side.upper(), symbol, summary)
     return counts

@@ -291,6 +291,25 @@ function check(name, cond, extra = "") {
   const desk = await page.textContent("body");
   check("the trade desk opens without an error banner", /Buying power/i.test(desk) && !/returned an error|not available with/i.test(desk), desk.slice(0, 300));
 
+  // ---- Users: the list, then everything about one person
+  await page.click('a[data-page="users"]');
+  await page.waitForTimeout(2500);
+  const ul = await page.textContent("#page, main, body");
+  check("the Users list has a Last seen column and a Details button", /Last seen/.test(ul) && !!(await page.$('button:has-text("Details")')), ul.slice(0, 200));
+  await page.click('button:has-text("Details")');
+  await page.waitForTimeout(2500);
+  const ud = await page.textContent("body");
+  check("the person's page opens", /Who this is/.test(ud) && /What they set up/.test(ud) && /All accounts/.test(ud), ud.slice(0, 200));
+  check("it shows where they signed up from and their browser", /Signed up from/.test(ud) && /Signed up with/.test(ud) && /Chrome \d+ on|A script or bot/.test(ud), (ud.match(/Signed up with.{0,60}/) || [])[0]);
+  check("it shows addresses, browsers signed in now and the history", /Addresses/.test(ud) && /Signed in right now/.test(ud) && /Account history/.test(ud) && /Created the account/.test(ud));
+  check("it shows the broker connection and the activity", /Robinhood connected/.test(ud) && /Activity/.test(ud), (ud.match(/Broker.{0,60}/) || [])[0]);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  check("the person's page does not scroll sideways", wide <= 2, wide);
+  await page.screenshot({ path: "shot-16-user.png", fullPage: true });
+  await page.click('button:has-text("All accounts")');
+  await page.waitForTimeout(1500);
+  check("back returns to the list", /New accounts/.test(await page.textContent("body")));
+
   check("no JavaScript errors anywhere", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(`\n${ok.length} passed, ${bad.length} failed`);
