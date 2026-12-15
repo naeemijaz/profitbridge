@@ -313,6 +313,34 @@ function check(name, cond, extra = "") {
   await page.waitForTimeout(1500);
   check("back returns to the list", /New accounts/.test(await page.textContent("body")));
 
+  // ---- the country menu in the sidebar: India shows Groww, United States shows Robinhood
+  check("the sidebar has a country menu with both countries", (await page.$$(".country-switch .country-opt")).length === 2
+    && (await page.getAttribute('.country-opt[data-country="US"]', "aria-pressed")) === "true");
+  await page.click('.country-opt[data-country="IN"]');
+  await page.waitForTimeout(4000);
+  const inPage = await page.textContent("body");
+  check("choosing India opens the Groww account", page.url().endsWith("/groww") && /Connected to Groww/i.test(inPage) && /TradingView to Groww/.test(inPage), page.url());
+  check("India: the menu shows Groww, not Robinhood", !!(await page.$('a[data-page="groww"]')) && !(await page.$('a[data-page="robinhood"]')));
+  check("India is marked as chosen", (await page.getAttribute('.country-opt[data-country="IN"]', "aria-pressed")) === "true");
+  await page.screenshot({ path: "shot-17-india.png" });
+  await page.click('.country-opt[data-country="US"]');
+  await page.waitForTimeout(4000);
+  const usPage = await page.textContent("body");
+  check("choosing United States opens the Robinhood accounts, still connected", page.url().endsWith("/robinhood") && /TradingView to Robinhood/.test(usPage)
+    && /Accounts/.test(usPage) && !/Two ways to connect/.test(usPage), usPage.slice(0, 300));
+  const labelFits = await page.$$eval(".country-text b", (els) => els.every((e) => e.scrollWidth <= e.clientWidth + 1));
+  check("both country names are fully readable", labelFits);
+  await page.screenshot({ path: "shot-18-us.png" });
+  check("United States: the menu shows Robinhood, not Groww", !!(await page.$('a[data-page="robinhood"]')) && !(await page.$('a[data-page="groww"]')));
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForTimeout(1500);
+  check("the country is remembered after a reload", (await page.getAttribute('.country-opt[data-country="US"]', "aria-pressed")) === "true");
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.waitForTimeout(500);
+  const sw = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  check("the page still fits a phone screen", sw <= 2, sw);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   check("no JavaScript errors anywhere", errors.length === 0, errors.slice(0, 3).join(" | "));
 
   console.log(`\n${ok.length} passed, ${bad.length} failed`);

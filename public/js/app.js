@@ -554,7 +554,7 @@
       h("div", { class: "brand" },
         h("div", { class: "brand-logo" }, svg("svg", { viewBox: "0 0 24 24", width: "19", height: "19", fill: "none", stroke: "#fff", "stroke-width": "2.6", "stroke-linecap": "round", "stroke-linejoin": "round" }, svg("path", { d: "M4 16l5-5 4 4 7-8" }))),
         h("div", null, h("div", { class: "brand-name" }, "ProfitBridge"), h("div", { class: "brand-sub" }, `TradingView to ${brokerName()}`))),
-      nav, foot);
+      countrySwitch(), nav, foot);
 
     const title = h("h1");
     const topRight = h("div", { class: "btn-row" });
@@ -697,6 +697,47 @@
         h("div", { class: "brand-sub" }, state.session && state.session.country_chosen === false
           ? "TradingView to your broker" : `TradingView to ${brokerName()}`)));
   }
+  // The country menu in the sidebar: India shows the Groww account, United States the Robinhood accounts.
+  // Both logins stay saved, so switching back and forth never asks to connect again.
+  function countrySwitch() {
+    const list = (state.session && state.session.countries) || [];
+    if (list.length < 2) return null;
+    const box = h("div", { class: "country-switch", role: "group", "aria-label": "Country you trade in" });
+    let busy = false;
+    const choose = async (c) => {
+      if (busy || c.code === state.country) return;
+      const following = ((state.overview || {}).auto || {}).following || 0;
+      if (following && !(await confirmModal({
+        title: `Switch to ${c.label}?`,
+        text: `You will see and trade your ${c.broker_label} account. Your ${following} ${brokerName()} subscription${following === 1 ? "" : "s"} stay saved, `
+          + `but their signals are skipped until you switch back. Positions you hold at ${brokerName()} are not sold.`,
+        confirmLabel: `Switch to ${c.label}`,
+      }))) return;
+      busy = true;
+      box.classList.add("busy");
+      try {
+        applyBroker(await api("/api/broker/country", { method: "POST", body: { country: c.code } }));
+        state.session = await api("/api/session");
+        applyBroker(state.session);
+        state.overview = null;
+        state.gwTab = "connection";
+        state.rhTab = state.session.broker_connected && !isGroww() ? "accounts" : "connection";
+        try { sessionStorage.setItem("tb-skip-connect", "1"); } catch (e) { /* fine */ }
+        history.pushState(null, "", `/${brokerPageId()}`);
+        toast(`${c.label}: showing your ${c.broker_label} account`);
+        await route();
+        updateStatus();
+      } catch (e) { toast(e.message, "error", 6000); busy = false; box.classList.remove("busy"); }
+    };
+    for (const c of list) {
+      const on = c.code === state.country;
+      box.appendChild(h("button", { type: "button", class: `country-opt${on ? " active" : ""}`, "aria-pressed": on ? "true" : "false",
+        dataset: { country: c.code }, title: `${c.label}: ${c.broker_label} (${c.currency})`, onclick: () => choose(c) },
+        h("span", { class: "country-text" }, h("b", null, c.label), h("span", null, c.broker_label))));
+    }
+    return box;
+  }
+
   function leaveShell() {
     shell = null;
     stopTimers();

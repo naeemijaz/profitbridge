@@ -116,6 +116,15 @@ svg { flex-shrink: 0; }
 }
 .brand-name { font-weight: 750; font-size: 15.5px; letter-spacing: -.02em; }
 .brand-sub { font-size: 11.5px; color: var(--muted); margin-top: -1px; }
+.country-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 0 6px 8px; padding: 4px; border-radius: var(--r); background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.country-switch.busy { opacity: .6; pointer-events: none; }
+.country-opt { display: flex; align-items: center; justify-content: center; min-width: 0; padding: 7px 6px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer; transition: background .15s, color .15s; }
+.country-opt:hover { color: var(--text); }
+.country-opt.active .country-text span { color: var(--accent); }
+.country-opt.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); cursor: default; }
+.country-text { display: flex; flex-direction: column; align-items: center; min-width: 0; line-height: 1.25; }
+.country-text b { font-size: 12px; font-weight: 650; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.country-text span { font-size: 10.5px; color: var(--muted); }
 .nav { padding: 0 4px; display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; }
 .nav-label { font-size: 11.5px; font-weight: 600; color: var(--faint); padding: 16px 10px 6px; }
 .nav a {
