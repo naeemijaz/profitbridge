@@ -1859,6 +1859,7 @@
       put(clear(noticeEl), d.error ? h("div", { class: "banner amber" }, icon("plug"),
         h("div", { class: "grow" }, h("b", null, `${brokerName()} is not connected. `), h("span", { class: "text" }, live ? "These are the last known numbers. Connect it to update them." : "Connect it to see your portfolio here.")),
         h("a", { class: "btn sm", href: `/${brokerPageId()}` }, "Connect")) : null,
+      live && live.note && !d.problem ? h("div", { class: "banner amber" }, icon("info"), h("div", { class: "grow text" }, `${live.note}.`)) : null,
       live && d.problem ? h("div", { class: "banner amber" }, icon("alert"),
         h("div", { class: "grow text" }, `${brokerName()} could not be read just now (${d.problem}). Showing the last known numbers; trying again by itself.`)) : null);
 

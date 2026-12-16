@@ -97,6 +97,8 @@ async def positions(request: Request):
 async def quote(request: Request, exchange: str = "NSE", segment: str = "CASH", trading_symbol: str = ""):
     if not _auth(request):
         return fail("GA005", "not authorised", 401)
+    if not LIVE["quote"]:
+        return fail("403", "Access forbidden for this request.", 403)
     prices = {"RELIANCE": 1312.4, "TCS": 3380.0, "IDEA": 7.25, "SOXL": 0}
     if trading_symbol not in prices or not prices[trading_symbol]:
         return fail("GA004", f"{trading_symbol} not found", 404)
@@ -113,10 +115,22 @@ async def quote(request: Request, exchange: str = "NSE", segment: str = "CASH", 
                "week_52_high": last * 1.4, "week_52_low": last * 0.7})
 
 
+LIVE = {"quote": True, "ltp": True}
+
+
+@app.get("/debug/live")
+async def debug_live(quote: int = 1, ltp: int = 1):
+    """Switch the price endpoints off (Groww answers 403 when live data is not allowed)."""
+    LIVE.update(quote=bool(quote), ltp=bool(ltp))
+    return LIVE
+
+
 @app.get("/v1/live-data/ltp")
 async def ltp(request: Request, segment: str = "CASH", exchange_symbols: str = ""):
     if not _auth(request):
         return fail("GA005", "not authorised", 401)
+    if not LIVE["ltp"]:
+        return fail("403", "Access forbidden for this request.", 403)
     prices = {"RELIANCE": 1312.4, "TCS": 3380.0, "IDEA": 7.25}
     out = {}
     for item in exchange_symbols.split(","):

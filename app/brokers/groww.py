@@ -347,7 +347,7 @@ def _refused_hint(mode: str, response: "httpx2.Response") -> str:
     return f"Groww refused the token. Groww said: {detail}"
 
 
-def _payload(response: "httpx2.Response", what: str) -> dict[str, Any]:
+def _payload(response: "httpx2.Response", what: str, forbidden_means_login: bool = True) -> dict[str, Any]:
     """Unwrap Groww's {"status": "...", "payload": {...}} envelope, or raise with what it really said."""
     try:
         body = response.json()
@@ -368,7 +368,9 @@ def _payload(response: "httpx2.Response", what: str) -> dict[str, Any]:
             message = _snippet(response, 200)        # never hide it behind a bare status number
         where = f"HTTP {response.status_code}" + (f", {code}" if code else "")
         log.warning("Groww refused %s (%s): %s", what, where, _snippet(response))
-        if response.status_code in (401, 403) or code == "GA005":
+        # A 403 on a price request means "prices are not part of this plan", not "signed out":
+        # the account, holdings and orders still work, so it must not disconnect anything.
+        if response.status_code == 401 or code == "GA005" or (response.status_code == 403 and forbidden_means_login):
             raise LoginRequired(f"Groww refused {what}: {message} ({where})")
         raise GrowwError(f"Groww refused {what}: {message} ({where})")
 
@@ -456,7 +458,7 @@ class GrowwAPI:
                     response = await http.request(method, path, params=_clean(params), json=json_body, headers=headers)
             else:
                 raise LoginRequired("The Groww session expired while sending the order. Nothing was sent. Try again.")
-        return _payload(response, what or path)
+        return _payload(response, what or path, forbidden_means_login=kind != "live")
 
 
 def _clean(params: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -830,9 +832,45 @@ class GrowwSession:
                 if isinstance(item, LoginRequired):
                     raise item
                 continue
-            if item:
+            if item and item.get("last_trade_price"):
                 quotes.append(item)
+        # Whatever the full quote did not give (a share listed only on the other exchange, a
+        # refused or throttled request): ask for the last prices in one request, this exchange
+        # first, then the other one. A holding without a price would count as nothing.
+        have = {q["symbol"] for q in quotes}
+        for where in (exchange, *(e for e in EXCHANGES if e != exchange)):
+            missing = [s for s in symbols if s not in have]
+            if not missing:
+                break
+            for symbol, price in (await self._last_prices(where, missing)).items():
+                have.add(symbol)
+                quotes.append({"symbol": symbol, "last_trade_price": price, "last_price": price, "exchange": where})
+        missing = [s for s in symbols if s not in have]
+        if missing:
+            log.warning("Groww gave no price for %s", ", ".join(missing[:20]))
         return quotes
+
+    async def _last_prices(self, exchange: str, symbols: list[str]) -> dict[str, float]:
+        """The last traded price of up to 50 shares in one request ({} when Groww refuses)."""
+        try:
+            payload = await self.api.request(
+                "GET", "/v1/live-data/ltp", kind="live",
+                params={"segment": SEGMENT_CASH, "exchange_symbols": ",".join(f"{exchange}_{s}" for s in symbols[:50])},
+                what="the last prices")
+        except LoginRequired:
+            raise
+        except GrowwError as exc:
+            log.info("No Groww last prices on %s: %s", exchange, exc)
+            return {}
+        prices: dict[str, float] = {}
+        prefix = f"{exchange}_"
+        for key, value in (payload or {}).items():
+            name = str(key).upper()
+            symbol = name[len(prefix):] if name.startswith(prefix) else name
+            price = _f(value.get("ltp") if isinstance(value, dict) else value)
+            if price and symbol in symbols:
+                prices[symbol] = price
+        return prices
 
     async def _t_get_equity_orders(self, arguments: dict[str, Any]) -> Any:
         order_id = str(arguments.get("order_id") or "").strip()

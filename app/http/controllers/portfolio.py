@@ -92,8 +92,18 @@ async def portfolio_refresh(force: bool = False) -> dict[str, Any] | None:
         options = [] if option_positions.get("is_error") else [
             {k: v for k, v in row.items() if k != "raw"} for row in _norm_option_positions(option_positions)]
         value = numbers.get("total_value")
-        if value is None and numbers.get("cash") is not None and totals["invested"] is not None:
-            value = round(numbers["cash"] + totals["invested"], 2)
+        # A broker that reports no total (Groww): cash plus what is held. A holding the broker gave
+        # no price for is counted at what was paid for it, so the total is never short by a holding.
+        unpriced = [h for h in holdings if h["value"] is None]
+        at_cost = round(sum(h["cost"] or 0.0 for h in unpriced), 2)
+        note = None
+        if value is None and numbers.get("cash") is not None:
+            value = round(numbers["cash"] + (totals["invested"] or 0.0) + at_cost, 2)
+            if unpriced:
+                totals["invested"] = round((totals["invested"] or 0.0) + at_cost, 2)
+                names = ", ".join(h["symbol"] for h in unpriced[:4]) + (f" and {len(unpriced) - 4} more" if len(unpriced) > 4 else "")
+                note = (f"{brokers.broker_label()} gave no live price for {names}; "
+                        f"{'they are' if len(unpriced) > 1 else 'it is'} counted at what you paid")
         stats = portfolio.trade_stats(_pf["trades"] or [])
         live = {
             "account": account, "fetched_at": time.time(), "value": value, "cash": numbers.get("cash"),
@@ -101,6 +111,7 @@ async def portfolio_refresh(force: bool = False) -> dict[str, Any] | None:
             "holdings": holdings, "options": options,
             "problems": [name for name, part in (("portfolio", folio), ("positions", positions)) if part.get("is_error")],
         }
+        live["note"] = note
         _pf.update(live=live, at=time.time(), error=None if value is not None else f"{brokers.broker_label()} did not report an account value")
         if value is not None:
             last = db.last_portfolio_point(account)

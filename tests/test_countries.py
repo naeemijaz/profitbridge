@@ -111,6 +111,37 @@ async def main():
         r = await me.post("/api/broker/country", json={"country": "Mars"})
         check("an unknown country is refused or falls back safely", r.status_code in (200, 400) and (await me.get("/api/session")).json()["country"] in ("US", "IN"), r.text[:120])
 
+        # ---- India: the account value when Groww gives no prices, or only some
+        await country("IN")
+        mock = httpx2.AsyncClient(base_url="http://127.0.0.1:9123", timeout=10)
+
+        async def folio():
+            return (await me.get("/api/portfolio", params={"refresh": "true"})).json()
+
+        full = await folio()
+        live = full["live"]
+        check("India: the account value is cash plus holdings", live["value"] is not None and abs(live["value"] - (live["cash"] + live["invested"])) < 0.01
+              and not live.get("note") and full["connected"] is True and not full["problem"], {k: live.get(k) for k in ("value", "cash", "invested", "note")})
+        await mock.get("/debug/live", params={"quote": 0, "ltp": 1})
+        part = await folio()
+        check("India: full quotes refused, last prices still give the same value", part["connected"] is True and not part["problem"]
+              and not part["live"].get("note") and abs(part["live"]["value"] - live["value"]) < 0.01, {k: part["live"].get(k) for k in ("value", "note")} | {"problem": part["problem"]})
+        await mock.get("/debug/live", params={"quote": 0, "ltp": 0})
+        none = await folio()
+        nl = none["live"]
+        cost = round(sum(h["cost"] or 0 for h in nl["holdings"]), 2)
+        check("India: no prices at all, the account still has a value (holdings at what was paid)",
+              none["connected"] is True and not none["problem"] and nl["value"] is not None and abs(nl["value"] - (nl["cash"] + cost)) < 0.01 and cost > 0,
+              {k: nl.get(k) for k in ("value", "cash", "invested", "note")} | {"problem": none["problem"], "connected": none["connected"]})
+        check("India: and the dashboard is told why", "gave no live price" in (nl.get("note") or ""), nl.get("note"))
+        s = (await me.get("/api/session")).json()
+        check("India: refused prices do not disconnect Groww", s["broker_connected"] is True, s)
+        await mock.get("/debug/live", params={"quote": 1, "ltp": 1})
+        back = await folio()
+        check("India: prices back, the note is gone", not back["live"].get("note") and abs(back["live"]["value"] - live["value"]) < 0.01, back["live"].get("note"))
+        await mock.aclose()
+        await country("US")
+
         # orders stored before each order knew its broker get the right one on the next start
         user = accounts.find_by_email("two@example.com")
         path = db.db_file(user.id)
