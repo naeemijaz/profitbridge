@@ -266,7 +266,7 @@
 
   function badge(status, map) {
     const [label, tone] = (map || ORDER_STATUS)[status] || [status || "unknown", "tone-gray"];
-    return h("span", { class: `badge ${tone}` }, label);
+    return h("span", { class: `badge ${tone}` }, String(label).replace("Robinhood", brokerName()));
   }
   function modeTag(live) {
     return live ? h("span", { class: "tag live" }, "LIVE") : h("span", { class: "tag dry" }, "DRY");
@@ -373,6 +373,11 @@
 
   // ---------------------------------------------------------------- building blocks
   function errorBox(e) {
+    // Not an error: the broker is simply not connected yet. Say so calmly.
+    if (e && e.data && e.data.login_required) {
+      return h("div", { class: "banner amber" }, icon("plug"),
+        h("div", { class: "grow" }, h("b", null, `${brokerName()} is not connected. `), h("span", { class: "text" }, "Connect your account to use this page.")));
+    }
     return h("div", { class: "banner red" }, icon("x"),
       h("div", { class: "grow" }, h("b", null, "Something went wrong"), h("div", { class: "text" }, e && e.message ? e.message : String(e))));
   }
@@ -404,11 +409,11 @@
       const tr = h("tr", { class: onRow ? "clickable" : null, onclick: onRow ? () => onRow(row) : null },
         columns.map((c) => {
           const value = c.render ? c.render(row) : row[c.key];
-          return h("td", { class: c.cls || null }, value === null || value === undefined || value === "" ? h("span", { class: "muted" }, "—") : value);
+          return h("td", { class: c.cls || null, dataset: { label: c.label || "" } }, value === null || value === undefined || value === "" ? h("span", { class: "muted" }, "—") : value);
         }));
       tbody.appendChild(tr);
     }
-    return h("div", { class: "table-wrap" }, h("table", { class: compact ? "compact" : null }, thead, tbody));
+    return h("div", { class: "table-wrap" }, h("table", { class: `stack${compact ? " compact" : ""}` }, thead, tbody));
   }
 
   function pager(result, onPage) {
@@ -1357,7 +1362,7 @@
     }
     if (live && !o.paused) {
       banners.push(h("div", { class: "banner red" }, icon("bolt"),
-        h("div", { class: "grow" }, h("b", null, "Live trading is on. "), h("span", { class: "text" }, "Accepted alerts place real orders in your Robinhood account.")),
+        h("div", { class: "grow" }, h("b", null, "Live trading is on. "), h("span", { class: "text" }, `Accepted alerts place real orders in your ${brokerName()} account.`)),
         h("a", { class: "btn sm", href: "/settings" }, "Settings")));
     }
 
@@ -1376,12 +1381,12 @@
         h("span", null, o.paused ? "Paused, signals skipped" : auto.following ? `${num(auto.following)} subscription${auto.following === 1 ? "" : "s"}` : "No subscriptions yet")));
     const rhNode = h("a", { class: "node", href: "/robinhood" },
       h("span", { class: `node-icon ${connected ? "tone-green" : "tone-red"}` }, icon(connected ? "ok" : "plug")),
-      h("span", { class: "node-text" }, h("b", null, "Robinhood"),
+      h("span", { class: "node-text" }, h("b", null, `${brokerName()}`),
         h("span", null, connected ? `Connected${rh.account ? `, account …${String(rh.account).slice(-4)}` : ""}` : "Not connected")));
     void tvOk; void live;
     const wire1 = h("div", { class: `wire ${!auto.following ? "off" : o.paused ? "warn" : "ok"}` });
     const wire2 = h("div", { class: `wire ${!connected || o.paused || !auto.following ? "off" : "ok"}` });
-    const headline = !connected ? "Robinhood needs a login" : o.paused ? "Auto trading is paused" : auto.following ? "Auto trading is on" : "Subscribe to a ticker";
+    const headline = !connected ? `${brokerName()} needs a login` : o.paused ? "Auto trading is paused" : auto.following ? "Auto trading is on" : "Subscribe to a ticker";
     const sub = !connected ? "Orders cannot be placed until you connect."
       : o.paused ? "Resume to trade the signals in your account again."
       : auto.following ? "Buy and sell signals for your subscriptions become real orders in your account."
@@ -1389,7 +1394,7 @@
     const pathCard = h("section", { class: "card path" },
       h("div", { class: "path-head" },
         h("div", null, h("h2", null, headline), h("p", null, sub)),
-        !connected ? h("a", { class: "btn sm primary", href: "/robinhood" }, icon("plug"), "Connect Robinhood")
+        !connected ? h("a", { class: "btn sm primary", href: `/${brokerPageId()}` }, icon("plug"), `Connect ${brokerName()}`)
           : h("a", { class: `btn sm ${auto.following ? "" : "primary"}`, href: "/auto" }, icon("activity"), "Auto trading")),
       h("div", { class: "path-row" }, tvNode, wire1, bridgeNode, wire2, rhNode));
 
@@ -1571,7 +1576,7 @@
     const valueEl = h("div", { class: "pf-value" }, "—");
     const changeEl = h("div", { class: "pf-change" });
     const liveEl = h("span", { class: "pf-live" });
-    const chartEl = h("div", { class: "pf-chart-slot" }, loadingBox("Reading your account from Robinhood…"));
+    const chartEl = h("div", { class: "pf-chart-slot" }, loadingBox(`Reading your account from ${brokerName()}…`));
     const splitEl = h("div", { class: "pf-split" });
     const noticeEl = h("div");
     const seg = h("div", { class: "segmented pf-range", role: "group", "aria-label": "Chart period" },
@@ -1626,7 +1631,7 @@
         if (!Number.isInteger(Number(qty))) throw new Error(`${r.symbol}: only whole shares can be sold in ${where}. Fractional shares sell in regular hours.`);
         const q = (await api(`/api/trade/quote?symbol=${encodeURIComponent(r.symbol)}`)).quote || {};
         const mp = marketablePrice("sell", q);
-        if (!mp) throw new Error(`${r.symbol}: Robinhood has no price for it right now.`);
+        if (!mp) throw new Error(`${r.symbol}: ${brokerName()} has no price for it right now.`);
         Object.assign(p, { order_type: "limit", limit_price: priceText(mp.price), market_hours: sess.id });
         plan.text = `Sell ${num(qty)} ${r.symbol} with a limit order at ${money(mp.price)} (the ${mp.from}) in ${where}.`;
       } else if (sess.id === "closed") {
@@ -1706,7 +1711,7 @@
         text: h("div", null,
           h("p", null, h("b", null, plan.text)),
           h("p", { class: "mt-8 small muted" }, plan.sess.text + "."),
-          h("p", { class: "mt-8" }, `This is a real order in your Robinhood account${r.price ? `, worth about ${money(r.price * qty)}` : ""}${r.pl !== null ? ` (${signedMoney(r.pl)} profit right now)` : ""}.`),
+          h("p", { class: "mt-8" }, `This is a real order in your ${brokerName()} account${r.price ? `, worth about ${money(r.price * qty)}` : ""}${r.pl !== null ? ` (${signedMoney(r.pl)} profit right now)` : ""}.`),
           qty < r.quantity ? h("p", { class: "mt-8" }, `${num(r.quantity - qty)} more shares are tied to an open order and are not sold.`) : null),
         confirmLabel: "Close position", danger: true,
       });
@@ -1783,7 +1788,7 @@
               } catch (e) { problems.push(`Could not cancel the ${open[i].symbol || ""} order: ${e.message}`); }
             }
             if (open.length) {
-              progressText.textContent = "Waiting for Robinhood to free the shares…";
+              progressText.textContent = `Waiting for ${brokerName()} to free the shares…`;
               await sleep(2500);
               try { data = await api(`/api/portfolio?range=${range}&refresh=1`); } catch (e) { /* keep the numbers we have */ }
             }
@@ -1852,10 +1857,10 @@
       const rangeText = PF_RANGES.find((r) => r[0] === d.range)[2];
 
       put(clear(noticeEl), d.error ? h("div", { class: "banner amber" }, icon("plug"),
-        h("div", { class: "grow" }, h("b", null, "Robinhood is not connected. "), h("span", { class: "text" }, live ? "These are the last known numbers. Connect it to update them." : "Connect it to see your portfolio here.")),
-        h("a", { class: "btn sm", href: "/robinhood" }, "Connect")) : null,
+        h("div", { class: "grow" }, h("b", null, `${brokerName()} is not connected. `), h("span", { class: "text" }, live ? "These are the last known numbers. Connect it to update them." : "Connect it to see your portfolio here.")),
+        h("a", { class: "btn sm", href: `/${brokerPageId()}` }, "Connect")) : null,
       live && d.problem ? h("div", { class: "banner amber" }, icon("alert"),
-        h("div", { class: "grow text" }, `Robinhood could not be read just now (${d.problem}). Showing the last known numbers; trying again by itself.`)) : null);
+        h("div", { class: "grow text" }, `${brokerName()} could not be read just now (${d.problem}). Showing the last known numbers; trying again by itself.`)) : null);
 
       // headline. A period longer than the recorded history is named by its real start.
       const spans = { "1d": 86400, "1w": 7 * 86400, "1m": 30 * 86400, "3m": 91 * 86400 };
@@ -1878,7 +1883,7 @@
           : `${c.basis === "profit" ? "profit" : "change in value"} ${sinceText(c.since)}`));
       put(clear(liveEl), live && !d.problem && !d.error ? [h("i", { class: "live-dot" }), `Live, updated ${fmtTime(live.fetched_at).replace("Today ", "")}`] : live ? "Last known numbers" : null);
 
-      put(clear(chartEl), live || d.series.length ? portfolioChart(d.series, value) : emptyState("No portfolio yet", "Connect Robinhood to start recording.", "activity"));
+      put(clear(chartEl), live || d.series.length ? portfolioChart(d.series, value) : emptyState("No portfolio yet", `Connect ${brokerName()} to start recording.`, "activity"));
       put(clear(splitEl), live ? [
         h("div", null, h("span", null, "Invested"), h("b", null, money(live.invested))),
         h("div", null, h("span", null, "Cash"), h("b", null, money(live.cash))),
@@ -2022,7 +2027,7 @@
   }
 
   function showOrder(id) {
-    openDrawer(`Order #${id}`, "Order attempt and Robinhood's answer", async () => {
+    openDrawer(`Order #${id}`, `Order attempt and ${brokerName()}'s answer`, async () => {
       const o = await api(`/api/orders/${id}`);
       const parts = [];
       if (o.error) parts.push(h("div", { class: "banner red" }, icon("x"), h("div", { class: "grow" }, h("b", null, "Error: "), h("span", { class: "text" }, o.error))));
@@ -2038,16 +2043,16 @@
         ["Robinhood order id", o.rh_order_id ? h("span", { class: "mono small" }, o.rh_order_id) : undefined],
         ["Last checked", o.rh_updated ? `${fmtFull(o.rh_updated)} (${rel(o.rh_updated)})` : undefined],
         ["Account", o.account ? h("span", { class: "mono" }, o.account) : undefined],
-        ["Robinhood tool", o.tool ? h("span", { class: "mono" }, o.tool) : null],
+        [`${brokerName()} tool`, o.tool ? h("span", { class: "mono" }, o.tool) : null],
         ["Option contract", o.option_id ? h("span", { class: "mono small" }, o.option_id) : undefined],
         ["Reference", o.ref_id ? h("span", { class: "mono small" }, o.ref_id) : null],
       ])));
       if (o.problems && o.problems.length) {
         parts.push(h("div", { class: "drawer-section" }, h("h4", null, "Problems"), h("ul", { class: "steps" }, o.problems.map((p) => h("li", null, p)))));
       }
-      if (o.arguments) parts.push(h("div", { class: "drawer-section" }, h("div", { class: "flex between" }, h("h4", null, "Arguments sent to Robinhood"),
+      if (o.arguments) parts.push(h("div", { class: "drawer-section" }, h("div", { class: "flex between" }, h("h4", null, `Arguments sent to ${brokerName()}`),
         h("button", { class: "btn sm ghost", onclick: () => copyText(JSON.stringify(o.arguments, null, 2)) }, icon("copy"), "Copy")), jsonView(o.arguments)));
-      if (o.result) parts.push(h("div", { class: "drawer-section" }, h("h4", null, "Robinhood's answer"), jsonView(o.result)));
+      if (o.result) parts.push(h("div", { class: "drawer-section" }, h("h4", null, `${brokerName()}'s answer`), jsonView(o.result)));
       if (o.rh_order) parts.push(h("div", { class: "drawer-section" }, h("h4", null, "Order at Robinhood now"), jsonView(o.rh_order)));
       if (o.signal) parts.push(h("div", { class: "drawer-section" }, h("h4", null, "Parsed alert"), jsonView(o.signal)));
       if (o.alerts && o.alerts.length) {
@@ -2150,15 +2155,15 @@
     const filters = h("div", { class: "filters" },
       h("input", { class: "input search", placeholder: "Search symbol, error, tool…", value: f.q,
         oninput: debounce((e) => { f.q = e.target.value.trim(); reload(); }, 300) }),
-      selectInput([["", "All statuses"], ...Object.entries(ORDER_STATUS).map(([k, v]) => [k, v[0]])], f.status, (v) => { f.status = v; reload(); }),
-      selectInput([["", "Stocks & options"], ["stock", "Stocks"], ["option", "Options"]], f.asset, (v) => { f.asset = v; reload(); }),
+      selectInput([["", "All statuses"], ...Object.entries(ORDER_STATUS).map(([k, v]) => [k, v[0].replace("Robinhood", brokerName())])], f.status, (v) => { f.status = v; reload(); }),
+      state.hasOptions ? selectInput([["", "Stocks & options"], ["stock", "Stocks"], ["option", "Options"]], f.asset, (v) => { f.asset = v; reload(); }) : null,
       selectInput([["", "Live & dry run"], ["1", "Live only"], ["0", "Dry run only"]], f.live, (v) => { f.live = v; reload(); }),
       h("input", { class: "input", type: "date", value: f.date_from, title: "From", onchange: (e) => { f.date_from = e.target.value; reload(); } }),
       h("input", { class: "input", type: "date", value: f.date_to, title: "To", onchange: (e) => { f.date_to = e.target.value; reload(); } }),
       h("button", { class: "btn sm ghost", onclick: () => { Object.assign(f, { status: "", asset: "", live: "", q: "", date_from: "", date_to: "", page: 1 }); route(); } }, "Clear"));
 
     put(clear(root), 
-      h("div", { class: "page-head" }, h("div", null, h("p", null, "Every order the bridge built, what was sent to Robinhood, and Robinhood's answer."))),
+      h("div", { class: "page-head" }, h("div", null, h("p", null, `Every order the bridge built, what was sent to ${brokerName()}, and ${brokerName()}'s answer.`))),
       h("section", { class: "card" }, filters, listBox));
     await load();
     state.onChange = () => load();
@@ -2951,7 +2956,7 @@
     const summaryBox = h("div", { class: "stat-grid" });
     const accountBox = h("div", { class: "flex wrap" });
     const noticeBox = h("div");
-    const positionsBox = h("div", null, loadingBox("Loading your account from Robinhood…"));
+    const positionsBox = h("div", null, loadingBox(`Loading your account from ${brokerName()}…`));
     const formBox = h("div");
     const quoteBox = h("div", { class: "small muted", style: { minHeight: "18px" } });
     const resultBox = h("div");
@@ -2974,7 +2979,7 @@
         if (manual) toast("Account updated", "success", 1400);
       } catch (e) {
         put(clear(positionsBox), errorBox(e),
-          e.data && e.data.login_required ? h("a", { class: "btn primary", href: "/robinhood" }, icon("plug"), "Connect Robinhood") : null);
+          e.data && e.data.login_required ? h("a", { class: "btn primary", href: `/${brokerPageId()}` }, icon("plug"), `Connect ${brokerName()}`) : null);
       }
       refreshBtn.disabled = false;
     }
@@ -2999,7 +3004,7 @@
         h("button", { class: "btn sm", onclick: () => { setViewAccount(""); loadSnapshot(false); } }, "Show trading account")));
       put(clear(summaryBox),
         tile(tradable ? "Trading account" : "Viewing account", `…${String(snap.account).slice(-4)}${current.type ? `, ${String(current.type).replace(/_/g, " ")}` : ""}`),
-        tile("Options level", current.option_level ? String(current.option_level).replace(/option_level_/, "Level ") : "Not enabled"),
+        state.hasOptions ? tile("Options level", current.option_level ? String(current.option_level).replace(/option_level_/, "Level ") : "Not enabled") : null,
         tile("Buying power", money(p.buying_power)),
         tile("Account value", money(p.total_value)),
         tile("Cash", money(p.cash)),
@@ -3038,7 +3043,7 @@
           ],
         })));
 
-      const orders = card("Open orders", "Orders still working at Robinhood", h("div", { class: "card-body flush" },
+      const orders = card("Open orders", `Orders still working at ${brokerName()}`, h("div", { class: "card-body flush" },
         snap.open_orders.error ? h("div", { class: "banner amber", style: { margin: "0 20px 14px" } }, icon("alert"), h("div", { class: "grow text" }, snap.open_orders.error)) : null,
         dataTable({
           rows: snap.open_orders.items,
@@ -3052,7 +3057,7 @@
               tradable ? h("button", { class: "btn sm", style: { color: "var(--red)" }, onclick: () => cancelOrder(r) }, "Cancel") : null) },
           ],
         })));
-      put(clear(positionsBox), h("div", { class: "grid" }, stocks, options, orders));
+      put(clear(positionsBox), h("div", { class: "grid" }, stocks, state.hasOptions ? options : null, orders));
     }
 
     function contractName(r) {
@@ -3061,12 +3066,12 @@
     }
 
     async function cancelOrder(r) {
-      const ok = await confirmModal({ title: "Cancel this order?", text: `${String(r.side || "").toUpperCase()} ${r.quantity === null ? "" : num(r.quantity)} ${r.symbol || ""}. Robinhood may refuse if it has already filled.`, confirmLabel: "Cancel order", danger: true });
+      const ok = await confirmModal({ title: "Cancel this order?", text: `${String(r.side || "").toUpperCase()} ${r.quantity === null ? "" : num(r.quantity)} ${r.symbol || ""}. ${brokerName()} may refuse if it has already filled.`, confirmLabel: "Cancel order", danger: true });
       if (!ok) return;
       try {
         const res = await api("/api/trade/cancel", { method: "POST", body: { kind: r.kind, order_id: r.id, confirm: "CANCEL" } });
-        if (!res.is_error) toast("Cancel sent to Robinhood");
-        if (res.is_error) toast(`Robinhood refused the cancel: ${_plainContent(res) || "the order may already be filled"}`, "error", 8000);
+        if (!res.is_error) toast(`Cancel sent to ${brokerName()}`);
+        if (res.is_error) toast(`${brokerName()} refused the cancel: ${_plainContent(res) || "the order may already be filled"}`, "error", 8000);
       } catch (e) { toast(e.message, "error", 7000); }
       setTimeout(() => loadSnapshot(false), 1200);
     }
@@ -3159,10 +3164,11 @@
 
     function buildForm() {
       applySession();
+      if (!state.hasOptions) f.asset = "stock";          // India (Groww): shares only
       const isOption = f.asset === "option";
       const needsLimit = ["limit", "stop_limit"].includes(f.order_type);
       const needsStop = ["stop_market", "stop_limit"].includes(f.order_type);
-      const symbolInput = text("symbol", { placeholder: "AAPL", style: { textTransform: "uppercase" }, autocomplete: "off" });
+      const symbolInput = text("symbol", { placeholder: isGroww() ? "RELIANCE" : "AAPL", style: { textTransform: "uppercase" }, autocomplete: "off" });
       symbolInput.addEventListener("input", () => { clearTimeout(quoteTimer); if (f.limit_auto) f.limit_price = ""; quoteTimer = setTimeout(() => loadQuote(false), 600); });
       limitInput = text("limit_price", { type: "number", min: "0", step: "any", placeholder: "0.00" });
       limitInput.addEventListener("input", () => {
@@ -3188,7 +3194,7 @@
         sess.id === "closed" && !limitOnly() ? h("div", null, "A market order placed now waits for the next regular open.") : null);
       const picked = isOption && f.option_id;
       const grid = h("div", { class: "form-grid" },
-        field("Asset", seg("asset", [["stock", "Stock"], ["option", "Option"]])),
+        state.hasOptions ? field("Asset", seg("asset", [["stock", "Stock"], ["option", "Option"]])) : null,
         field("Side", seg("side", [["buy", "Buy"], ["sell", "Sell"]])),
         picked ? h("div", { class: "field full" }, h("label", null, "Contract"),
           h("div", { class: "copy-box" }, h("span", null, f.contract || f.option_id),
@@ -3205,7 +3211,7 @@
         !isOption ? field("Session", sessionSelect, sessionHint) : null,
         isOption ? field("Position", choose("position_effect", [["", "Automatic (buy opens, sell closes)"], ["open", "Open a position"], ["close", "Close a position"]])) : null);
 
-      const reviewBtn = h("button", { class: "btn", onclick: () => review(reviewBtn) }, icon("eye"), "Review with Robinhood");
+      const reviewBtn = h("button", { class: "btn", onclick: () => review(reviewBtn) }, icon("eye"), `Review with ${brokerName()}`);
       const sendBtn = h("button", { class: `btn ${f.side === "buy" ? "primary" : "danger"}`, onclick: () => send(sendBtn) }, icon("send"), f.side === "buy" ? "Send buy order" : "Send sell order");
       if (needsLimit && !isOption) {
         if (f.limit_auto) fillLimit();
@@ -3213,7 +3219,7 @@
         if (f.limit_auto && !f.limit_price) limitHint.textContent = f.symbol ? "Waiting for the quote…" : "Enter a symbol to fill the price.";
       }
       put(clear(formBox), grid, h("div", { class: "btn-row mt-16" }, sendBtn, reviewBtn),
-        h("div", { class: "small muted mt-12" }, "Orders from this page are real and go straight to Robinhood. Dry run and the alert limits apply only to TradingView alerts."));
+        h("div", { class: "small muted mt-12" }, `Orders from this page are real and go straight to ${brokerName()}. Dry run and the alert limits apply only to TradingView alerts.`));
     }
 
     function checkTicket(p) {
@@ -3245,13 +3251,13 @@
     function plainReason(r) {
       let text = r.error || r.note || "";
       text = text.replace(/^Robinhood refused the order:\s*/i, "").replace(/^Error executing tool \w+:?\s*/i, "").replace(/^API error \d+:\s*/i, "");
-      if (!text) text = { login_required: "Robinhood is not connected.", config_error: "The order could not be built.", rejected: "The order was refused before it was sent." }[r.status] || "Robinhood did not accept the order.";
+      if (!text) text = { login_required: `${brokerName()} is not connected.`, config_error: "The order could not be built.", rejected: "The order was refused before it was sent." }[r.status] || `${brokerName()} did not accept the order.`;
       return text;
     }
 
     // The window that shows the order going out: a short timeline, then a result that closes by itself.
     function orderFlow(p) {
-      const steps = ["Checking your order", "Sending it to Robinhood", "Waiting for Robinhood to confirm"];
+      const steps = ["Checking your order", `Sending it to ${brokerName()}`, `Waiting for ${brokerName()} to confirm`];
       const items = steps.map((t) => h("li", { class: "flow-step" }, h("span", { class: "flow-mark" }), h("span", null, t)));
       const body = h("div", { class: "flow-body" },
         h("div", { class: "flow-what" }, h("b", null, plainOrder(p)), h("span", null, plainPrice(p))),
@@ -3308,7 +3314,7 @@
     // The small card under the form: the last order and how it is doing at Robinhood.
     function lastOrderCard(p, r) {
       const badgeSlot = h("span", null, badge(r.status));
-      const line = h("div", { class: "last-line" }, r.status === "awaiting_approval" ? "Approve it in the Robinhood app." : "Working at Robinhood…");
+      const line = h("div", { class: "last-line" }, r.status === "awaiting_approval" ? "Approve it in the Robinhood app." : `Working at ${brokerName()}…`);
       const cardEl = h("div", { class: "last-order enter" },
         h("div", { class: "last-top" }, h("span", { class: "muted small" }, `Last order · ${fmtTime(Date.now() / 1000).replace("Today ", "")}`), badgeSlot),
         h("b", null, plainOrder(p)),
@@ -3338,9 +3344,9 @@
         const text = o.status === "filled" ? `Filled: ${fill || "done"}.`
           : o.status === "partially_filled" ? `Partly filled: ${fill}. The rest is still working.`
           : o.status === "cancelled" ? "The order was cancelled."
-          : o.status === "rh_rejected" ? "Robinhood rejected the order."
+          : o.status === "rh_rejected" ? `${brokerName()} rejected the order.`
           : o.status === "awaiting_approval" ? "Approve it in the Robinhood app."
-          : "Working at Robinhood…";
+          : `Working at ${brokerName()}…`;
         view.line.className = `last-line ${o.status === "filled" ? "good" : o.status === "rh_rejected" ? "bad" : ""}`;
         view.line.textContent = text;
         if (done || o.status === "partially_filled") loadSnapshot(false);
@@ -3371,7 +3377,7 @@
       const problem = checkTicket(p);
       if (problem) { toast(problem, "error"); return; }
       btn.disabled = true;
-      put(clear(resultBox), loadingBox("Asking Robinhood to check this order…"));
+      put(clear(resultBox), loadingBox(`Asking ${brokerName()} to check this order…`));
       try {
         const r = await api("/api/trade/review", { method: "POST", body: { payload: p } });
         const bad = !r.result || r.result.is_error || r.error;
@@ -3382,11 +3388,11 @@
           h("b", null, plainOrder(p)),
           h("span", { class: "muted small" }, plainPrice(p)),
           bad ? h("div", { class: "last-line bad" }, plainReason({ ...r, error: r.error || (r.result ? _plainContent(r.result) : "") }))
-            : h("div", { class: "last-line good" }, facts.checks.length ? "Robinhood has a warning:" : "Robinhood found no problem with this order.",
+            : h("div", { class: "last-line good" }, facts.checks.length ? `${brokerName()} has a warning:` : `${brokerName()} found no problem with this order.`,
               facts.cost ? h("div", { class: "muted small" }, `Estimated ${p.side === "buy" ? "cost" : "amount"}: ${money(facts.cost)}`) : null,
               facts.approval ? h("div", { class: "muted small" }, "You will be asked to approve it in the Robinhood app.") : null),
           facts.checks.length ? h("ul", { class: "steps" }, facts.checks.map((c) => h("li", null, c))) : null,
-          h("details", null, h("summary", { class: "small muted" }, "What Robinhood sent back"), h("div", { class: "mt-8" }, jsonView(r.result || r)))));
+          h("details", null, h("summary", { class: "small muted" }, `What ${brokerName()} sent back`), h("div", { class: "mt-8" }, jsonView(r.result || r)))));
       } catch (e) { put(clear(resultBox), errorBox(e)); }
       btn.disabled = false;
     }
@@ -3442,9 +3448,9 @@
     }
 
     buildForm();
-    put(clear(resultBox), h("div", { class: "muted small" }, "Your last order and its status show here. Use Review with Robinhood to check an order without placing it."));
+    put(clear(resultBox), h("div", { class: "muted small" }, `Your last order and its status show here. Use Review with ${brokerName()} to check an order without placing it.`));
     put(clear(root),
-      h("div", { class: "page-head" }, h("div", null, h("p", null, "Place orders by hand and manage what you hold. Orders go to your real Robinhood Agentic account.")), accountBox),
+      h("div", { class: "page-head" }, h("div", null, h("p", null, `Place orders by hand and manage what you hold. Orders go to your real ${brokerName()} account.`)), accountBox),
       noticeBox, summaryBox,
       h("div", { class: "grid main-side section-gap", style: { gridTemplateColumns: "minmax(0, 1.5fr) minmax(360px, 1fr)", alignItems: "start" } },
         positionsBox,
@@ -3506,13 +3512,14 @@
     }
 
     function buildForm() {
+      if (!state.hasOptions) f.asset = "stock";          // India (Groww): shares only
       const isOption = f.asset === "option";
       const needsLimit = ["limit", "stop_limit"].includes(f.order_type);
       const needsStop = ["stop_market", "stop_limit"].includes(f.order_type);
       const grid = h("div", { class: "form-grid" },
-        field("Asset", seg("asset", [["stock", "Stock"], ["option", "Option"]], true)),
+        state.hasOptions ? field("Asset", seg("asset", [["stock", "Stock"], ["option", "Option"]], true)) : null,
         field("Side", seg("side", [["buy", "Buy"], ["sell", "Sell"]], false)),
-        field(isOption ? "Underlying symbol" : "Symbol", text("symbol", { placeholder: "AAPL", style: { textTransform: "uppercase" } })),
+        field(isOption ? "Underlying symbol" : "Symbol", text("symbol", { placeholder: isGroww() ? "RELIANCE" : "AAPL", style: { textTransform: "uppercase" } })),
         field(isOption ? "Contracts" : "Quantity", text("qty", { type: "number", min: "0", step: isOption ? "1" : "any" }),
           o ? `Max per order: ${num(o.settings.MAX_QTY)}` : null),
         field("Order type", choose("order_type", [["market", "Market"], ["limit", "Limit"], ["stop_market", "Stop (market)"], ["stop_limit", "Stop limit"]], true)),
@@ -3529,7 +3536,7 @@
       const dryBtn = h("button", { class: "btn primary", onclick: () => run(false, dryBtn) }, icon("play"), "Run dry run");
       const liveBtn = h("button", { class: "btn danger", onclick: () => run(true, liveBtn) }, icon("send"), "Place real order");
       put(clear(formBox), grid, h("div", { class: "hr mt-16" }), h("div", { class: "btn-row mt-16" }, dryBtn, liveBtn,
-        h("span", { class: "small muted" }, "Dry run talks to Robinhood with read-only tools only.")));
+        h("span", { class: "small muted" }, `Dry run talks to ${brokerName()} with read-only tools only.`)));
       updatePreview();
     }
 
@@ -3547,11 +3554,11 @@
       btn.disabled = true;
       const label = btn.lastChild.textContent;
       btn.lastChild.textContent = live ? "Placing…" : "Checking…";
-      clear(resultBox).appendChild(loadingBox(live ? "Sending to Robinhood…" : "Checking with Robinhood…"));
+      clear(resultBox).appendChild(loadingBox(live ? `Sending to ${brokerName()}…` : `Checking with ${brokerName()}…`));
       try {
         const r = await api("/api/test-order", { method: "POST", body: { payload: p, live, confirm: live ? "PLACE" : undefined } });
         showResult(r, live);
-        toast(r.placed || r.status === "dry_run" ? (live ? "Order sent to Robinhood" : "Dry run passed") : `Result: ${r.status}`, r.placed || r.status === "dry_run" ? "success" : "error");
+        toast(r.placed || r.status === "dry_run" ? (live ? `Order sent to ${brokerName()}` : "Dry run passed") : `Result: ${r.status}`, r.placed || r.status === "dry_run" ? "success" : "error");
         updateStatus();
       } catch (e) {
         clear(resultBox).appendChild(errorBox(e));
@@ -3570,8 +3577,8 @@
         r.note ? h("div", { class: "banner blue", style: { margin: 0 } }, icon("info"), h("div", { class: "grow text" }, r.note)) : null,
         r.problems ? h("ul", { class: "steps" }, r.problems.map((x) => h("li", null, x))) : null,
         good && !live ? h("div", { class: "small muted" }, "These are the exact arguments a real order would send.") : null,
-        r.arguments ? h("div", null, h("div", { class: "label" }, "Arguments for Robinhood"), h("div", { class: "mt-8" }, jsonView(r.arguments))) : null,
-        r.result ? h("div", null, h("div", { class: "label" }, "Robinhood's answer"), h("div", { class: "mt-8" }, jsonView(r.result))) : null));
+        r.arguments ? h("div", null, h("div", { class: "label" }, `Arguments for ${brokerName()}`), h("div", { class: "mt-8" }, jsonView(r.arguments))) : null,
+        r.result ? h("div", null, h("div", { class: "label" }, `${brokerName()}'s answer`), h("div", { class: "mt-8" }, jsonView(r.result))) : null));
     }
 
     buildForm();
@@ -3585,7 +3592,7 @@
         card("Order", null, h("div", { class: "card-body" }, formBox)),
         card("Alert preview", "Copy this into a TradingView alert", h("div", { class: "card-body" }, preview))),
       h("div", { class: "section-gap" }, card("Result", null, h("div", { class: "card-body" }, resultBox))));
-    clear(resultBox).appendChild(emptyState("No test yet", "Run a dry run to see what would be sent to Robinhood.", "play"));
+    clear(resultBox).appendChild(emptyState("No test yet", `Run a dry run to see what would be sent to ${brokerName()}.`, "play"));
   };
 
   // ---------------------------------------------------------------- Setup guide
@@ -3716,7 +3723,7 @@
       try { const r = await api("/api/tools/refresh", { method: "POST" }); toast(`${r.count} tools loaded from Robinhood`); await load(); }
       catch (e) { toast(e.message, "error"); }
       finally { refreshBtn.disabled = false; }
-    } }, icon("refresh"), "Reload from Robinhood");
+    } }, icon("refresh"), `Reload from ${brokerName()}`);
     top.appendChild(refreshBtn);
 
     async function load() {
@@ -3730,7 +3737,7 @@
       const rows = items.filter((t) => (!q || t.name.toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q))
         && (!f.kind || (f.kind === "read" ? t.read_only === true : t.read_only !== true)));
       clear(listBox);
-      if (!items.length) { listBox.appendChild(emptyState("No tools saved yet", "Connect Robinhood, then click Reload from Robinhood.", "tools")); return; }
+      if (!items.length) { listBox.appendChild(emptyState("No tools saved yet", `Connect ${brokerName()}, then click Reload from ${brokerName()}.`, "tools")); return; }
       if (!rows.length) { listBox.appendChild(emptyState("No matching tools")); return; }
       for (const t of rows) {
         listBox.appendChild(h("div", { class: "tool-item", onclick: () => showTool(t.name) },
@@ -3746,7 +3753,7 @@
       h("input", { class: "input search", placeholder: "Search tools…", oninput: debounce((e) => { f.q = e.target.value.trim(); draw(); }, 150) }),
       selectInput([["", "All tools"], ["read", "Read-only"], ["write", "Can change things"]], f.kind, (v) => { f.kind = v; draw(); }));
     put(clear(root), 
-      h("div", { class: "page-head" }, h("div", null, h("p", null, "Every tool Robinhood's Agentic Trading server offers. The bridge uses place_equity_order and place_option_order."))),
+      h("div", { class: "page-head" }, h("div", null, h("p", null, isGroww() ? "Every request ProfitBridge can send to Groww. Orders use place_equity_order." : "Every tool Robinhood's Agentic Trading server offers. The bridge uses place_equity_order and place_option_order."))),
       h("section", { class: "card" }, filters, listBox));
     await load();
   };
@@ -4491,7 +4498,7 @@
       h("div", { class: "setting-row" }, h("div", { class: "info" }, h("b", null, "Your subscriptions"), h("span", null, "Subscription sizes, profit and unsubscribing are on the Auto trading page.")),
         h("div", { class: "control" }, h("a", { class: "btn sm", href: "/auto" }, "Open auto trading")))));
     const modeCard = card("Trading mode", null, h("div", { class: "card-body" },
-      boolRow("DRY_RUN", "Dry run", "On: alerts are checked with Robinhood but nothing is traded. Turn off only when you are ready for real orders."),
+      boolRow("DRY_RUN", "Dry run", `On: alerts are checked with ${brokerName()} but nothing is traded. Turn off only when you are ready for real orders.`),
       boolRow("TRADING_PAUSED", "Pause trading", "On: alerts are recorded but ignored. Use it to stop everything quickly without closing the bridge.")));
 
     const limitsCard = card("Safety limits", "Applied to every alert before anything is sent", h("div", { class: "card-body" },

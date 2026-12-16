@@ -82,6 +82,8 @@ profitbridge/
 │   ├── test_robinhood_login.py the email + password connection, engine and dashboard
 │   ├── test_webhook.py        the webhook end to end: no signal is lost (restart, bursts, SELL after BUY)
 │   ├── test_users.py          what the administrator sees about each account
+│   ├── test_countries.py      one person in two countries: nothing of one broker shows in the other
+│   ├── audit_ui.js            a walk through every page, both countries, three screen sizes
 │   ├── test_groww_engine.py   token flow, mapping, orders, fills, market hours
 │   ├── test_dashboard_http.py the dashboard API end to end
 │   ├── test_routes_smoke.py   every registered route answers

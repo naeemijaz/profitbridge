@@ -323,6 +323,12 @@ function check(name, cond, extra = "") {
   check("India: the menu shows Groww, not Robinhood", !!(await page.$('a[data-page="groww"]')) && !(await page.$('a[data-page="robinhood"]')));
   check("India is marked as chosen", (await page.getAttribute('.country-opt[data-country="IN"]', "aria-pressed")) === "true");
   await page.screenshot({ path: "shot-17-india.png" });
+  for (const pg of ["dashboard", "orders", "trade"]) {
+    await page.click(`a[data-page="${pg}"]`);
+    await page.waitForTimeout(3500);
+    const words = await page.evaluate(() => { const c = document.body.cloneNode(true); c.querySelectorAll(".country-switch").forEach((e) => e.remove()); return c.textContent; });
+    check(`India: the ${pg} page never says Robinhood`, !/Robinhood/.test(words), (words.match(/.{0,60}Robinhood.{0,40}/) || [])[0]);
+  }
   await page.click('.country-opt[data-country="US"]');
   await page.waitForTimeout(4000);
   const usPage = await page.textContent("body");

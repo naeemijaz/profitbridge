@@ -83,7 +83,7 @@ async def _room(skip_symbol: str | None = None, symbols: list[str] | None = None
     if buying_power is None:
         raise HTTPException(status_code=502, detail=f"{label} did not report your buying power. Try again in a moment.")
     held = {} if positions.get("is_error") else {p["symbol"].upper(): p["quantity"] for p in _norm_positions(positions) if p["quantity"] > 0}
-    reserved = round(sum(x["cash_left"] for x in accounts.user_subscriptions(me.id)
+    reserved = round(sum(x["cash_left"] for x in accounts.user_subscriptions(me.id, brokers.market(me.id))
                          if x["symbol"] != skip_symbol and _sub_account(x, trading) == account), 2)
     prices: dict[str, float] = {}
     if symbols and len(results) > 2:
@@ -109,7 +109,7 @@ def _min_amount(price: float | None) -> float:
 async def auto_view():
     me = accounts.require()
     market = brokers.market(me.id)
-    subs = {s["symbol"]: s for s in accounts.user_subscriptions(me.id)}
+    subs = {s["symbol"]: s for s in accounts.user_subscriptions(me.id, market)}
     rows = [{"symbol": t["symbol"], "name": t["name"], "market": t["market"], "enabled": t["enabled"],
              "subscribers": t["subscribers"], "subscription": subs.get(t["symbol"])}
             for t in accounts.list_tickers(market=market) if t["enabled"] or t["symbol"] in subs]

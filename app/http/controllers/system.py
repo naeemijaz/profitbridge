@@ -66,7 +66,8 @@ async def overview():
 
 
 def _auto_summary() -> dict[str, Any]:
-    subs = accounts.user_subscriptions(accounts.require().id)
+    me = accounts.require()
+    subs = accounts.user_subscriptions(me.id, brokers.market(me.id))       # this country's only
     return {"following": len(subs), "active": sum(1 for x in subs if x["active"]), "holding": sum(1 for x in subs if x["state"] != "flat"),
             "capital": round(sum(x["capital"] for x in subs), 2), "profit": round(sum(x["profit"] for x in subs), 2),
             "offered": len(accounts.list_tickers(enabled_only=True))}
@@ -131,7 +132,7 @@ async def setup(request: Request):
          "text": "Add the tickers your TradingView strategy trades, e.g. SOXL. People can then subscribe to them.", "link": "/tickers", "action": "Open tickers"},
         {"id": "tradingview", "title": "Create the TradingView alerts", "done": accounts.list_signals(1, 1)["total"] > 0,
          "text": "Use the webhook URL and the message from the Tickers page. One alert per ticker.", "link": "/tickers", "action": "Show message"},
-        {"id": "follow", "title": "Subscribe to a ticker", "done": bool(accounts.user_subscriptions(accounts.require().id)),
+        {"id": "follow", "title": "Subscribe to a ticker", "done": bool(accounts.user_subscriptions(accounts.require().id, brokers.market())),
          "text": f"Choose the subscription size (at least {brokers.money(accounts.min_invest(), decimals=0)}). "
                  "Every signal then trades in your account too.", "link": "/auto", "action": "Open auto trading"},
     ]

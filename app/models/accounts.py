@@ -833,7 +833,13 @@ def get_subscription(user_id: int, symbol: str) -> dict[str, Any] | None:
     return _sub_row(rows[0]) if rows else None
 
 
-def user_subscriptions(user_id: int) -> list[dict[str, Any]]:
+def user_subscriptions(user_id: int, market: str | None = None) -> list[dict[str, Any]]:
+    """A person's subscriptions. With `market`, only those whose ticker belongs to that market
+    (a person who trades in two countries has subscriptions in both; each country shows its own)."""
+    if market:
+        return [_sub_row(r) for r in _rows(
+            "SELECT s.* FROM subscriptions s LEFT JOIN tickers t ON t.symbol = s.symbol"
+            " WHERE s.user_id = ? AND COALESCE(t.market, 'US') = ? ORDER BY s.symbol", (user_id, str(market).upper()))]
     return [_sub_row(r) for r in _rows("SELECT * FROM subscriptions WHERE user_id = ? ORDER BY symbol", (user_id,))]
 
 

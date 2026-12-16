@@ -467,7 +467,7 @@ async def _account_menu(refresh: bool = False) -> dict[str, Any]:
 def _accounts_in_use(trading: str) -> dict[str, list[str]]:
     """account -> the tickers whose subscription buys and sells in it."""
     used: dict[str, list[str]] = {}
-    for sub in accounts.user_subscriptions(accounts.require().id):
+    for sub in accounts.user_subscriptions(accounts.require().id, "US"):
         used.setdefault(str(sub.get("account") or trading), []).append(sub["symbol"])
     return used
 

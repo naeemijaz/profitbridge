@@ -101,7 +101,7 @@ async def portfolio_refresh(force: bool = False) -> dict[str, Any] | None:
             "holdings": holdings, "options": options,
             "problems": [name for name, part in (("portfolio", folio), ("positions", positions)) if part.get("is_error")],
         }
-        _pf.update(live=live, at=time.time(), error=None if value is not None else "Robinhood did not report an account value")
+        _pf.update(live=live, at=time.time(), error=None if value is not None else f"{brokers.broker_label()} did not report an account value")
         if value is not None:
             last = db.last_portfolio_point(account)
             if not last or time.time() - last["ts"] >= PORTFOLIO_RECORD_SECONDS:

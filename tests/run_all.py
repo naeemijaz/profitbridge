@@ -5,7 +5,7 @@ Run every test.
 
 It starts a stand-in Groww server on port 9123 and a stand-in Robinhood server on
 port 9124, so nothing touches the real api.groww.in or api.robinhood.com, runs the
-seven Python suites, and then the browser suite if Node and Playwright are installed. Each suite uses its own port and wipes storage/ first,
+eight Python suites, and then the two browser suites if Node and Playwright are installed. Each suite uses its own port and wipes storage/ first,
 so your real data is never involved.
 """
 from __future__ import annotations
@@ -28,6 +28,7 @@ SUITES = [
     ("Robinhood email + password", "test_robinhood_login.py"),
     ("Webhook: no signal is lost", "test_webhook.py"),
     ("Users: who each account is", "test_users.py"),
+    ("Two countries, one person", "test_countries.py"),
 ]
 
 MOCKS = (("mock_groww:app", 9123, "/debug/orders", "Groww"), ("mock_robinhood:app", 9124, "/debug/state", "Robinhood"))
@@ -90,24 +91,38 @@ def main() -> int:
                 mock.kill()
         results.append((title, code == 0))
 
-    if shutil.which("node") and (TESTS / "node_modules").exists() or shutil.which("node"):
-        print("\n=========== Browser (Playwright) ===========")
+    # The two browser suites: the scripted walk-through, then a look at every page in both
+    # countries on three screen sizes (script errors, failed requests, sideways scrolling, wrong broker).
+    for title, script in (("Browser", "test_ui.js"), ("Whole site, every page", "audit_ui.js")):
+        if not shutil.which("node"):
+            print("node is not installed, skipping the browser suites")
+            break
+        print(f"\n=========== {title} (Playwright) ===========")
         shutil.rmtree(ROOT / "storage/data", ignore_errors=True)
+        shutil.rmtree(ROOT / "storage/logs", ignore_errors=True)
         (ROOT / "storage/data").mkdir(parents=True, exist_ok=True)
         mock = mock_server()
         env = {**os.environ, "GROWW_API_BASE": "http://127.0.0.1:9123", "ROBINHOOD_API_BASE": "http://127.0.0.1:9124",
-               "OPEN_DASHBOARD": "false"}
+               "ROBINHOOD_MCP_URL": "http://127.0.0.1:9/mcp", "OPEN_DASHBOARD": "false"}
+        if script == "test_ui.js":
+            env.pop("ROBINHOOD_MCP_URL")
         server = subprocess.Popen([sys.executable, "-m", "uvicorn", "bootstrap.application:app", "--host",
                                    "127.0.0.1", "--port", "9444", "--log-level", "warning"], env=env)
         time.sleep(7)
         try:
-            code = subprocess.call(["node", "test_ui.js"], cwd=TESTS)
-            results.append(("Browser", code == 0))
+            code = subprocess.call(["node", script], cwd=TESTS)
+            results.append((title, code == 0))
         except FileNotFoundError:
-            print("node is not installed, skipping the browser suite")
+            print("node is not installed, skipping the browser suites")
         finally:
             server.terminate()
             mock.terminate()
+            try:
+                server.wait(timeout=40)
+                mock.wait(timeout=10)
+            except Exception:
+                server.kill()
+                mock.kill()
 
     print("\n=========== Summary ===========")
     for title, passed in results:

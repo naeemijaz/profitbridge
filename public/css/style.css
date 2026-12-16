@@ -631,6 +631,7 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 2px 6px; border-radi
   .topbar { gap: 6px; }
   .topbar h1 { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .topbar > .btn-row { display: none; }
+  .topbar .top-status .pill { display: none; }      /* the sidebar shows the same; the page title needs the room */
   .filters .input, .filters .search { min-width: 0; width: 100%; max-width: none; flex: 1 1 100%; }
 }
 
@@ -898,3 +899,24 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 2px 6px; border-radi
 .nowrap { white-space: nowrap; }
 .user-actions { justify-content: flex-end; flex-wrap: nowrap; white-space: nowrap; }
 @media (max-width: 900px) { .user-actions { flex-wrap: wrap; justify-content: flex-start; } }
+
+/* ---------- Phones: a table becomes a list of small cards (label left, value right), tabs wrap.
+   Nothing on a phone needs sideways scrolling. */
+@media (max-width: 640px) {
+  .tabs { display: flex; flex-wrap: wrap; overflow-x: visible; }
+  .tabs button { flex: 1 1 auto; text-align: center; }
+  .table-wrap:has(> table.stack) { overflow-x: visible; }
+  table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; width: 100%; }
+  table.stack thead { display: none; }
+  table.stack tr { padding: 10px 16px; border-bottom: 1px solid var(--border); }
+  table.stack tbody tr:last-child { border-bottom: 0; }
+  table.stack td { display: grid; grid-template-columns: minmax(0, 38%) minmax(0, 1fr); column-gap: 14px; align-items: baseline; padding: 4px 0; border: 0; text-align: right; overflow-wrap: anywhere; }
+  table.stack td::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 8; color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; overflow-wrap: normal; }
+  table.stack td > * { grid-column: 2; justify-self: end; min-width: 0; max-width: 100%; }
+  table.stack td[data-label=""] { grid-template-columns: minmax(0, 1fr); }
+  table.stack td[data-label=""]::before { content: none; }
+  table.stack td[data-label=""] > * { grid-column: 1; }
+  table.stack td .btn-row { justify-content: flex-end; flex-wrap: wrap; white-space: normal; }
+  table.stack td .ip-cell { justify-content: flex-end; }
+  table.stack td .sub { text-align: right; }
+}

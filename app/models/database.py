@@ -127,6 +127,7 @@ ORDER_COLUMNS = {
     "rh_updated": "REAL",                     # last time the state was read from Robinhood
     "rh_order": "TEXT",                       # JSON: latest order as Robinhood reports it
     "account": "TEXT",
+    "broker": "TEXT",                         # robinhood or groww: the broker this order belongs to
 }
 TERMINAL_STATUSES = ("filled", "cancelled", "rh_rejected", "approval_expired")
 FINAL_STATES = {"filled": "filled", "cancelled": "cancelled", "canceled": "cancelled", "rejected": "rh_rejected",
@@ -141,6 +142,17 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "placed" not in have:  # first run after the update: old live orders were stored as 'sent'
         conn.execute("UPDATE orders SET placed = 1 WHERE live = 1 AND status = 'sent'")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_placed ON orders(placed, status)")
+    # Orders stored before each order knew its broker: Groww's are recognisable by their account.
+    conn.execute("UPDATE orders SET broker = CASE WHEN account = 'GROWW' OR arguments LIKE '%\"GROWW\"%'"
+                 " OR arguments LIKE '%\"exchange\"%' THEN 'groww' ELSE 'robinhood' END WHERE broker IS NULL")
+
+
+def _broker() -> str:
+    """The broker of the person the code is working for. Every list and count of orders is for that
+    broker only, so a person who trades in two countries never sees dollars and rupees mixed."""
+    from app import brokers
+
+    return brokers.broker()
 
 
 def status_from_state(state: str | None, filled_qty: float | None = None) -> str:
@@ -209,8 +221,8 @@ def add_order(entry: dict[str, Any], *, source: str, live: bool) -> int:
     return _execute(
         """INSERT INTO orders (ts, ref_id, source, live, status, summary, asset, symbol, side, qty, order_type,
            limit_price, stop_price, tool, arguments, result, error, note, problems, option_id, signal,
-           placed, rh_order_id, approval_id, rh_state, filled_qty, avg_price, rh_updated, rh_order, account)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+           placed, rh_order_id, approval_id, rh_state, filled_qty, avg_price, rh_updated, rh_order, account, broker)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (time.time(), entry.get("ref_id"), source, 1 if live else 0, entry.get("status") or "unknown",
          entry.get("summary"), signal.get("asset"), signal.get("symbol"), signal.get("side"), _num(signal.get("qty")),
          signal.get("order_type"), _num(signal.get("limit_price")), _num(signal.get("stop_price")),
@@ -218,7 +230,7 @@ def add_order(entry: dict[str, Any], *, source: str, live: bool) -> int:
          entry.get("note"), _dumps(entry.get("problems")), entry.get("option_id"), _dumps(signal),
          1 if entry.get("placed") else 0, rh.get("order_id"), rh.get("approval_id"), rh.get("state"),
          rh.get("filled_qty"), rh.get("avg_price"), time.time() if rh else None, _dumps(rh.get("order")),
-         arguments.get("account_number") if isinstance(arguments, dict) else None),
+         arguments.get("account_number") if isinstance(arguments, dict) else None, entry.get("broker") or _broker()),
     )
 
 
@@ -226,8 +238,8 @@ def orders_to_track(max_age_days: int = 7) -> list[dict[str, Any]]:
     """Real orders Robinhood accepted that are not finished yet."""
     marks = ",".join("?" * len(TERMINAL_STATUSES))
     rows = _query(
-        f"SELECT * FROM orders WHERE live = 1 AND placed = 1 AND status NOT IN ({marks}) AND ts >= ? ORDER BY id",
-        [*TERMINAL_STATUSES, time.time() - max_age_days * 86400])
+        f"SELECT * FROM orders WHERE live = 1 AND placed = 1 AND status NOT IN ({marks}) AND ts >= ? AND broker = ? ORDER BY id",
+        [*TERMINAL_STATUSES, time.time() - max_age_days * 86400, _broker()])
     return [_order_row(r) for r in rows]
 
 
@@ -335,8 +347,8 @@ def _order_row(row: dict[str, Any]) -> dict[str, Any]:
 
 def list_orders(*, status: str = "", asset: str = "", live: str = "", q: str = "", date_from: str = "",
                 date_to: str = "", page: int = 1, size: int = 50) -> dict[str, Any]:
-    where: list[str] = []
-    params: list = []
+    where: list[str] = ["broker = ?"]
+    params: list = [_broker()]
     if status:
         where.append("status = ?")
         params.append(status)
@@ -438,21 +450,22 @@ def _day_start(days_ago: int = 0) -> float:
 
 
 def live_orders_sent_today() -> int:
-    return _query("SELECT COUNT(*) AS n FROM orders WHERE live = 1 AND placed = 1 AND ts >= ?",
-                  (_day_start(),))[0]["n"]
+    return _query("SELECT COUNT(*) AS n FROM orders WHERE live = 1 AND placed = 1 AND ts >= ? AND broker = ?",
+                  (_day_start(), _broker()))[0]["n"]
 
 
 def stats() -> dict[str, Any]:
     start = _day_start()
+    mine = _broker()
     alerts_today = {r["status"]: r["n"] for r in _query(
         "SELECT status, COUNT(*) AS n FROM alerts WHERE ts >= ? GROUP BY status", (start,))}
     orders_today = {r["status"]: r["n"] for r in _query(
-        "SELECT CASE WHEN placed = 1 THEN 'sent' ELSE status END AS status, COUNT(*) AS n FROM orders WHERE ts >= ? GROUP BY 1",
-        (start,))}
+        "SELECT CASE WHEN placed = 1 THEN 'sent' ELSE status END AS status, COUNT(*) AS n FROM orders WHERE ts >= ? AND broker = ? GROUP BY 1",
+        (start, mine))}
     totals = {
         "alerts": _query("SELECT COUNT(*) AS n FROM alerts")[0]["n"],
-        "orders": _query("SELECT COUNT(*) AS n FROM orders")[0]["n"],
-        "live_sent": _query("SELECT COUNT(*) AS n FROM orders WHERE live = 1 AND placed = 1")[0]["n"],
+        "orders": _query("SELECT COUNT(*) AS n FROM orders WHERE broker = ?", (mine,))[0]["n"],
+        "live_sent": _query("SELECT COUNT(*) AS n FROM orders WHERE live = 1 AND placed = 1 AND broker = ?", (mine,))[0]["n"],
         "logs": _query("SELECT COUNT(*) AS n FROM logs")[0]["n"],
         "errors_today": _query("SELECT COUNT(*) AS n FROM logs WHERE level IN ('ERROR','CRITICAL') AND ts >= ?",
                                (start,))[0]["n"],
@@ -464,7 +477,7 @@ def stats() -> dict[str, Any]:
         lo, hi = _day_start(i), _day_start(i - 1)
         a = _query("SELECT status, COUNT(*) AS n FROM alerts WHERE ts >= ? AND ts < ? GROUP BY status", (lo, hi))
         o = _query("SELECT CASE WHEN placed = 1 THEN 'sent' ELSE status END AS status, COUNT(*) AS n FROM orders"
-                   " WHERE ts >= ? AND ts < ? GROUP BY 1", (lo, hi))
+                   " WHERE ts >= ? AND ts < ? AND broker = ? GROUP BY 1", (lo, hi, mine))
         a_map = {r["status"]: r["n"] for r in a}
         o_map = {r["status"]: r["n"] for r in o}
         series.append({
@@ -481,9 +494,9 @@ def stats() -> dict[str, Any]:
     remote_alerts = _query(
         "SELECT COUNT(*) AS n FROM alerts WHERE status = 'accepted' AND ip NOT IN ('127.0.0.1', '::1', 'localhost', '')")[0]["n"]
     top_symbols = _query(
-        "SELECT symbol, COUNT(*) AS n FROM orders WHERE symbol IS NOT NULL AND ts >= ? GROUP BY symbol ORDER BY n DESC LIMIT 6",
-        (_day_start(29),))
-    recent_orders = [_order_row(r) for r in _query("SELECT * FROM orders ORDER BY id DESC LIMIT 8")]
+        "SELECT symbol, COUNT(*) AS n FROM orders WHERE symbol IS NOT NULL AND ts >= ? AND broker = ? GROUP BY symbol ORDER BY n DESC LIMIT 6",
+        (_day_start(29), mine))
+    recent_orders = [_order_row(r) for r in _query("SELECT * FROM orders WHERE broker = ? ORDER BY id DESC LIMIT 8", (mine,))]
     recent_alerts = _query("SELECT id, ts, ip, status, reason, symbol, side, qty, asset, ref_id FROM alerts ORDER BY id DESC LIMIT 8")
     return {
         "alerts_today": alerts_today,
@@ -554,7 +567,7 @@ def portfolio_series(account: str, since: float = 0, max_points: int = 240) -> l
 
 def filled_orders(account: str | None = None) -> list[dict[str, Any]]:
     """Real orders with a fill, oldest first (for profit and win-rate maths)."""
-    where, params = "live = 1 AND placed = 1 AND filled_qty > 0 AND avg_price > 0", []
+    where, params = "live = 1 AND placed = 1 AND filled_qty > 0 AND avg_price > 0 AND broker = ?", [_broker()]
     if account:
         where += " AND (account = ? OR account IS NULL)"
         params.append(account)
@@ -567,5 +580,5 @@ def execution_counts() -> dict[str, int]:
         "SELECT COALESCE(SUM(filled_qty > 0), 0) AS executed,"
         " COALESCE(SUM(filled_qty > 0 AND ts >= ?), 0) AS executed_today,"
         " COALESCE(SUM(status IN ('working', 'partially_filled', 'awaiting_approval', 'sent')), 0) AS open_now,"
-        " COUNT(*) AS placed FROM orders WHERE live = 1 AND placed = 1", (_day_start(),))[0]
+        " COUNT(*) AS placed FROM orders WHERE live = 1 AND placed = 1 AND broker = ?", (_day_start(), _broker()))[0]
     return {k: int(v or 0) for k, v in row.items()}

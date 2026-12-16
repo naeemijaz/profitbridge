@@ -337,6 +337,8 @@ If they match, the server is up to date. If not, run `git pull` and restart as a
 
 The sidebar has a country menu at the top: **United States (Robinhood)** and **India (Groww)**. Click one and the whole dashboard switches to that broker: India opens the Groww page, United States opens the Robinhood accounts. Both logins stay saved, so switching never asks you to connect again. While you are on one country, signals for the other country's tickers are skipped for your account (your subscriptions stay saved, positions are not sold). The same choice is also on the Settings page.
 
+Each country shows only its own things: orders, counts, subscriptions and money of the other country are hidden (not deleted) until you switch back. India has no options trading, so the option fields are hidden there. On a phone, tables turn into lists and tabs wrap, so no page needs sideways scrolling.
+
 The first thing a new account is asked is **where do you trade**. The answer sets the broker and everything that follows from it, and it can be changed later in **Settings → Country and broker**.
 
 | | United States | India |
