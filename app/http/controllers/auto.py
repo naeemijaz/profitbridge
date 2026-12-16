@@ -186,7 +186,7 @@ async def _check_room(symbol: str, amount: float, *, changing: dict[str, Any] | 
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Could not check your {label} balance: {_ctx['leaf'](exc)}") from None
     held = room["held"].get(symbol)
-    where = f"{label} account ...{str(room['account'])[-4:]}"
+    where = f"{label} account" if brokers.broker() == brokers.GROWW else f"{label} account ...{str(room['account'])[-4:]}"
     if held and (moving or not changing):
         raise HTTPException(status_code=400, detail=f"You already have an open {symbol} position in your {where} ({held:g} shares). "
                                                     f"Please close the open position to subscribe.")

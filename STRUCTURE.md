@@ -26,7 +26,8 @@ profitbridge/
 │   │   ├── __init__.py        which country uses which broker, currency, minimums
 │   │   ├── robinhood.py       Robinhood, first way: OAuth sign-in, token refresh, MCP session
 │   │   ├── robinhood_login.py Robinhood, second way: email + password, REST, same tool names
-│   │   ├── robinhood_both.py  Robinhood with both connected: one account list, each call to the right one
+│   │   ├── robinhood_both.py  Robinhood with several connections: one account list, each call to the right one
+│   │   ├── groww_multi.py     several Groww accounts side by side, each call to the right one
 │   │   └── groww.py           Groww: API key, access token, REST calls, order mapping
 │   │
 │   ├── models/              everything stored
@@ -84,6 +85,7 @@ profitbridge/
 │   ├── test_users.py          what the administrator sees about each account
 │   ├── test_countries.py      one person in two countries: nothing of one broker shows in the other
 │   ├── audit_ui.js            a walk through every page, both countries, three screen sizes
+│   ├── test_multi.py          several Robinhood logins and several Groww accounts side by side
 │   ├── test_groww_engine.py   token flow, mapping, orders, fills, market hours
 │   ├── test_dashboard_http.py the dashboard API end to end
 │   ├── test_routes_smoke.py   every registered route answers

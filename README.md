@@ -377,15 +377,25 @@ The Groww page tells you which flow is in use, when the current token dies, and 
 
 A connection is only saved once it has been proved: ProfitBridge reads your balance with the new credential first, and if that read fails, whatever was working before is put back.
 
-### Exchange and product
+### Several Groww accounts
 
-Set on the Groww page and used for every new order:
+You can connect up to five Groww accounts (your own and a family member's, say). On the Groww page, **Connect another Groww account** adds one next to the ones you have; give each a name so you can tell them apart. Each account keeps its own key file (`groww_auth.json`, `groww2_auth.json`, ...) and has its own buttons: renew the token, paste a new key, rename, disconnect. Disconnecting one leaves the others connected.
 
-| | Options |
+One of them is the **trading account**: orders you place by hand go there and the dashboard shows it. **Use for trading** on another account changes it. Every subscription says which account it buys and sells in (the account menu on the Auto trading page), and keeps that account when the trading account changes. An account that a subscription uses cannot be disconnected until the subscription is moved or ended.
+
+### Exchange and product: nothing to choose
+
+There is no exchange or product setting.
+
+| | What ProfitBridge does |
 |---|---|
-| Exchange | NSE or BSE |
-| Product | CNC (delivery), MIS (intraday), NRML (carry forward) |
+| Exchange | NSE when the share is listed there, otherwise BSE. Found from Groww's price feed per share and remembered. If Groww gives no prices, NSE is used |
+| Product | CNC (delivery): shares are bought to hold, which is what a signal that sells on a later day needs |
 | Segment | CASH only |
+
+### Several Robinhood logins
+
+The email + password way can be used more than once: on the Robinhood page, **Connect another Robinhood login** signs in a second or third Robinhood login (up to five) next to the first. Their accounts all appear in the account menus, each order goes through the login its account belongs to, and each login has its own Refresh, Log in again and Disconnect. Signing in with a login that is already connected renews it instead of adding it twice. Robinhood Agentic stays one connection.
 
 ### Market hours and holidays
 

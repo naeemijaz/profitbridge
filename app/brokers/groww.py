@@ -157,8 +157,7 @@ class AuthStore:
             "mode": data.get("mode") or "approval",
             "api_key_masked": ("•" * 12 + shown[-6:]) if shown else "",
             "renewable": str(data.get("mode") or "") != "token",
-            "exchange": data.get("exchange") or "NSE",
-            "product": data.get("product") or "CNC",
+            "label": str(data.get("label") or ""),
             "connected_at": data.get("connected_at"),
             "obtained_at": data.get("obtained_at"),
             "expires_at": data.get("expires_at"),
@@ -484,6 +483,7 @@ OPEN_STATES = {"NEW", "ACKED", "APPROVED", "TRIGGER_PENDING", "MODIFICATION_REQU
 
 PRODUCTS = ("CNC", "MIS", "NRML")
 EXCHANGES = ("NSE", "BSE")
+DEFAULT_EXCHANGE, DEFAULT_PRODUCT = "NSE", "CNC"
 
 
 def _f(value: Any) -> float | None:
@@ -501,7 +501,7 @@ def reference_id(ref: str | None = None) -> str:
     return f"TB{base}"[:20]
 
 
-def map_order(row: dict[str, Any]) -> dict[str, Any]:
+def map_order(row: dict[str, Any], account: str = ACCOUNT_NUMBER) -> dict[str, Any]:
     """One Groww order -> the shape order tracking, the orders page and the trade desk expect."""
     status = str(row.get("order_status") or "").upper()
     filled = _f(row.get("filled_quantity"))
@@ -527,7 +527,7 @@ def map_order(row: dict[str, Any]) -> dict[str, Any]:
         "product": row.get("product"),
         "exchange": row.get("exchange"),
         "remark": row.get("remark"),
-        "account_number": ACCOUNT_NUMBER,
+        "account_number": account,
     }
 
 
@@ -698,10 +698,12 @@ class GrowwSession:
 
     broker = "groww"
 
-    def __init__(self, tokens: GrowwTokens):
+    def __init__(self, tokens: GrowwTokens, account_number: str = ACCOUNT_NUMBER):
         self.tokens = tokens
         self.api = GrowwAPI(tokens)
         self.store = tokens.store
+        self.account_number = account_number        # "GROWW", "GROWW2", ...: one per connected Groww login
+        self._exchange: dict[str, str] = {}         # share -> the exchange it trades on (found by itself)
 
     # ---------------------------------------------------------------- lifecycle
     @asynccontextmanager
@@ -721,11 +723,22 @@ class GrowwSession:
 
     # ---------------------------------------------------------------- settings
     def _settings(self) -> dict[str, Any]:
-        data = self.store.read()
-        exchange = str(data.get("exchange") or "NSE").upper()
-        product = str(data.get("product") or "CNC").upper()
-        return {"exchange": exchange if exchange in EXCHANGES else "NSE",
-                "product": product if product in PRODUCTS else "CNC"}
+        """Nothing to choose: NSE first (BSE when a share is only listed there, see
+        _exchange_for) and delivery (CNC), which is what holding a share overnight needs."""
+        return {"exchange": DEFAULT_EXCHANGE, "product": DEFAULT_PRODUCT}
+
+    async def _exchange_for(self, symbol: str) -> str:
+        """The exchange a share trades on: NSE when it is listed there, otherwise BSE.
+        Found from the price feed and remembered. When Groww gives no prices at all the
+        answer is NSE, where almost every share is listed."""
+        symbol = str(symbol or "").strip().upper().split(":")[-1]
+        if symbol in self._exchange:
+            return self._exchange[symbol]
+        for exchange in EXCHANGES:
+            if (await self._last_prices(exchange, [symbol])).get(symbol):
+                self._exchange[symbol] = exchange
+                return exchange
+        return DEFAULT_EXCHANGE
 
     # ---------------------------------------------------------------- dispatch
     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> GrowwResult:
@@ -747,10 +760,9 @@ class GrowwSession:
 
     # ---------------------------------------------------------------- tools
     async def _t_get_accounts(self, _: dict[str, Any]) -> Any:
-        info = self._settings()
         return [{
-            "account_number": ACCOUNT_NUMBER, "agentic_allowed": True, "type": "Groww trading account",
-            "nickname": f"Groww ({info['exchange']} / {info['product']})", "currency": "INR",
+            "account_number": self.account_number, "agentic_allowed": True, "type": "Groww trading account",
+            "nickname": str(self.store.read().get("label") or "") or "Groww", "currency": "INR",
             "broker": "groww", "option_level": None,
         }]
 
@@ -761,7 +773,7 @@ class GrowwSession:
         available = _f(equity.get("mis_balance_available") if product == "MIS" else equity.get("cnc_balance_available"))
         cash = _f(payload.get("clear_cash"))
         return [{
-            "account_number": ACCOUNT_NUMBER,
+            "account_number": self.account_number,
             "cash": cash,
             "buying_power": available if available is not None else cash,
             "margin_used": _f(payload.get("net_margin_used")),
@@ -844,6 +856,7 @@ class GrowwSession:
                 break
             for symbol, price in (await self._last_prices(where, missing)).items():
                 have.add(symbol)
+                self._exchange[symbol] = where
                 quotes.append({"symbol": symbol, "last_trade_price": price, "last_price": price, "exchange": where})
         missing = [s for s in symbols if s not in have]
         if missing:
@@ -878,12 +891,12 @@ class GrowwSession:
             payload = await self.api.request("GET", f"/v1/order/detail/{order_id}",
                                              params={"segment": SEGMENT_CASH}, what=f"order {order_id}")
             row = payload if payload.get("groww_order_id") else (payload.get("order") or {})
-            return [map_order(row)] if row else []
+            return [map_order(row, self.account_number)] if row else []
         payload = await self.api.request("GET", "/v1/order/list",
                                          params={"segment": SEGMENT_CASH, "page": 0, "page_size": 100},
                                          what="your orders")
         rows = payload.get("order_list") or payload.get("items") or []
-        items = [map_order(r) for r in rows if isinstance(r, dict)]
+        items = [map_order(r, self.account_number) for r in rows if isinstance(r, dict)]
         if str(arguments.get("state_group") or "").lower() == "open":
             items = [o for o in items if str(o.get("groww_status") or "").upper() in OPEN_STATES]
         return items
@@ -963,6 +976,8 @@ class GrowwSession:
         return body
 
     async def _t_review_equity_order(self, arguments: dict[str, Any]) -> Any:
+        if not arguments.get("exchange"):           # NSE or BSE: found by itself, nothing to choose
+            arguments = {**arguments, "exchange": await self._exchange_for(arguments.get("symbol"))}
         body = self._order_body(arguments)
         order = {k: body[k] for k in ("trading_symbol", "quantity", "exchange", "segment", "product",
                                       "order_type", "transaction_type") if k in body}
@@ -977,6 +992,8 @@ class GrowwSession:
                            "currency": "INR"}}
 
     async def _t_place_equity_order(self, arguments: dict[str, Any]) -> Any:
+        if not arguments.get("exchange"):           # NSE or BSE: found by itself, nothing to choose
+            arguments = {**arguments, "exchange": await self._exchange_for(arguments.get("symbol"))}
         body = self._order_body(arguments)
         body["order_reference_id"] = reference_id(arguments.get("ref_id"))
         payload = await self.api.request("POST", "/v1/order/create", kind="order", json_body=body,
@@ -984,7 +1001,7 @@ class GrowwSession:
         order_id = payload.get("groww_order_id")
         if not order_id:
             raise GrowwError("Groww accepted the request but did not return an order id")
-        order = map_order({**body, **payload, "price": body.get("price"), "quantity": body["quantity"]})
+        order = map_order({**body, **payload, "price": body.get("price"), "quantity": body["quantity"]}, self.account_number)
         order.update(id=str(order_id), ref_id=body["order_reference_id"], remark=payload.get("remark"))
         if not order.get("state"):
             order["state"] = "queued"
@@ -1007,16 +1024,13 @@ MODES = ("token", "approval", "totp")
 
 
 async def connect(*, mode: str, api_key: str, api_secret: str = "", totp_secret: str = "",
-                  access_token: str = "", exchange: str = "NSE", product: str = "CNC",
-                  store: AuthStore | None = None) -> dict[str, Any]:
+                  access_token: str = "", label: str = "", store: AuthStore | None = None, **_old: Any) -> dict[str, Any]:
     """Save what was entered, then prove it works by reading the account. Raises if it does not."""
     mode = str(mode or "").lower()
     if mode not in MODES:
         mode = "approval"
     api_key = str(api_key or "").strip()
     access_token = str(access_token or "").strip()
-    exchange = str(exchange or "NSE").upper()
-    product = str(product or "CNC").upper()
 
     if mode == "token":
         if len(access_token) < 20:
@@ -1036,8 +1050,7 @@ async def connect(*, mode: str, api_key: str, api_secret: str = "", totp_secret:
         "api_key": api_key,
         "api_secret": str(api_secret or "").strip() if mode == "approval" else "",
         "totp_secret": re.sub(r"[\s-]", "", str(totp_secret or "")) if mode == "totp" else "",
-        "exchange": exchange if exchange in EXCHANGES else "NSE",
-        "product": product if product in PRODUCTS else "CNC",
+        "label": str(label or "").strip()[:40] or str(previous.get("label") or ""),
         "connected_at": time.time(),
     }
     if mode == "token":
@@ -1045,7 +1058,7 @@ async def connect(*, mode: str, api_key: str, api_secret: str = "", totp_secret:
         saved.update(token=access_token, expires_at=expires_at, obtained_at=time.time(), api_key="")
     store.write(saved)
 
-    log.info("Connecting Groww: %s flow, %s / %s", mode, saved["exchange"], saved["product"])
+    log.info("Connecting Groww: %s flow", mode)
     tokens = GrowwTokens(store)
     api = GrowwAPI(tokens)
     try:
@@ -1064,7 +1077,7 @@ async def connect(*, mode: str, api_key: str, api_secret: str = "", totp_secret:
         await api.close()
 
     expiry = store.expires_at()
-    log.info("Groww connected: %s flow, %s / %s, token good until %s", mode, saved["exchange"], saved["product"],
+    log.info("Groww connected: %s flow, token good until %s", mode,
              time.strftime("%Y-%m-%d %H:%M", time.localtime(expiry)) if expiry else "unknown")
     return store.public()
 

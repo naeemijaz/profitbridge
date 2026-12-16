@@ -23,6 +23,7 @@ from typing import Any
 from app import brokers
 from app.brokers import groww as groww_client
 from app.brokers import robinhood as rh_client
+from app.brokers import groww_multi as gw_multi
 from app.brokers import robinhood_both as rh_both
 from app.brokers import robinhood_login as rh_login
 from app.brokers.robinhood import LoginRequired, TokenManager
@@ -66,7 +67,7 @@ TOOLS_CACHE_SECONDS = 600
 
 
 def is_groww(session) -> bool:
-    return isinstance(session, groww_client.GrowwSession)
+    return isinstance(session, (groww_client.GrowwSession, gw_multi.MultiSession))
 
 
 def has_fixed_tools(session) -> bool:
@@ -106,7 +107,10 @@ _account_cache = accounts.PerUser("trading_account")   # the tradable account, f
 async def resolve_account_number(session) -> str:
     """The account chosen in Settings, or the one account the broker lets the agent trade."""
     if is_groww(session):
-        return groww_client.ACCOUNT_NUMBER      # Groww has exactly one trading account per login
+        # one account per connected Groww login: the one the person chose, else the first
+        if isinstance(session, gw_multi.MultiSession):
+            return gw_multi.account_of(session.trading_slot())
+        return session.account_number
     if config.ACCOUNT_NUMBER:
         return config.ACCOUNT_NUMBER
     if "number" in _account_cache:
@@ -256,6 +260,8 @@ def _session_source(tokens):
     own = bridges.get(user.id) if user else None
     if own is not None and tokens is own.tokens:
         return own.rh, False
+    if isinstance(tokens, gw_multi.MultiTokens):
+        return gw_multi.MultiSession(tokens), True
     if isinstance(tokens, groww_client.GrowwTokens):
         return groww_client.GrowwSession(tokens), True
     if isinstance(tokens, rh_both.BothTokens):
@@ -374,14 +380,16 @@ class Bridge:
         self.broker = brokers.broker(user.id)
         self.broker_label = brokers.info_for(self.broker)["broker_label"]
         if self.broker == brokers.GROWW:
-            self.tokens = groww_client.GrowwTokens(groww_client.AuthStore(accounts.groww_file(user.id)))
-            self.rh = groww_client.GrowwSession(self.tokens)
+            # one or several Groww logins, each its own account; one session routes every call
+            self.tokens = gw_multi.MultiTokens(gw_multi.stores(user.id), user.id)
+            self.rh = gw_multi.MultiSession(self.tokens)
         else:
             # Robinhood has two ways in, each with its own login file, and a person may have
             # one or both connected. One session routes every call to the right one.
             self.tokens = rh_both.BothTokens(
                 TokenManager(rh_client.AuthStore(accounts.robinhood_file(user.id))),
-                rh_login.LoginTokens(rh_client.AuthStore(accounts.robinhood_login_file(user.id))))
+                {slot: rh_login.LoginTokens(rh_client.AuthStore(accounts.robinhood_login_file(user.id, slot)))
+                 for slot in rh_both.LOGINS})
             self.rh = rh_both.BothSession(self.tokens)
         self.guards = orders.Guards()
         self.queue: asyncio.Queue[Job] = asyncio.Queue(maxsize=100)

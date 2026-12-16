@@ -86,7 +86,35 @@ async def _use_new_login(method: str) -> None:
     bridge.login_problem = None
 
 
-async def _run_signin(username: str, password: str, mfa_code: str) -> None:
+def _signin_slot(username: str, wanted: str) -> str:
+    """Where this sign-in is saved. A Robinhood login that is already connected is renewed in
+    its own place, whatever was asked. Otherwise "new" takes the next free place (a second,
+    third... Robinhood login), a named place is used as asked, and nothing means the first."""
+    found = rh_both.stores()
+    live = rh_both.connected()
+    for slot in rh_both.LOGINS:
+        if slot not in live:
+            continue
+        saved = found[slot].read()
+        # logins saved before the fingerprint existed are recognised by their masked email
+        same = saved.get("user_key") == rh_login.user_key(username) if saved.get("user_key") \
+            else str(saved.get("username") or "") == rh_login.mask_username(username)
+        if same:
+            return slot
+    if wanted == "new":
+        slot = rh_both.free_login()
+        if slot is None:
+            raise HTTPException(status_code=400, detail=f"You can connect up to {len(rh_both.LOGINS)} Robinhood logins. "
+                                                        "Disconnect one first.")
+        return slot
+    if wanted in rh_both.LOGINS:
+        return wanted
+    if wanted:
+        raise HTTPException(status_code=400, detail="Unknown connection")
+    return rh_both.LOGIN
+
+
+async def _run_signin(username: str, password: str, mfa_code: str, slot: str = rh_both.LOGIN) -> None:
     loop = asyncio.get_running_loop()
 
     async def ask(info: dict[str, Any]) -> str:
@@ -106,11 +134,11 @@ async def _run_signin(username: str, password: str, mfa_code: str) -> None:
         _signin.update(state="approve" if step == "approve" else "working", step=step, need=None)
 
     try:
-        await rh_login.connect(username, password, ask=ask, tell=tell, mfa_code=mfa_code, store=rh_login.login_store())
+        await rh_login.connect(username, password, ask=ask, tell=tell, mfa_code=mfa_code, store=rh_both.stores()[slot])
         await _forget_broker_caches()
-        await _use_new_login(rh_login.METHOD)
+        await _use_new_login(slot)
         _signin.update(state="done", step=None, need=None, error=None, finished=time.time())
-        log.info("Robinhood connected from the dashboard (email and password)")
+        log.info("Robinhood connected from the dashboard (%s)", rh_both.LABELS[slot])
     except asyncio.CancelledError:
         _signin.update(state="idle", step=None, need=None, error=None)
         raise
@@ -153,6 +181,7 @@ async def robinhood_signin(request: Request):
     task = _signin_run["task"]
     if task and not task.done():
         raise HTTPException(status_code=409, detail="A Robinhood sign-in is already running. Finish or cancel it first.")
+    slot = _signin_slot(username, str(body.get("slot") or "").strip().lower())
     now = time.time()
     tries = [t for t in _signin_run["tries"] if now - t < SIGNIN_WINDOW_SECONDS]
     if len(tries) >= SIGNIN_TRIES:
@@ -164,8 +193,8 @@ async def robinhood_signin(request: Request):
     if brokers.broker() != brokers.ROBINHOOD:
         await _switch_country("US")
     _signin.update(state="working", step="signing_in", need=None, error=None, started=now, finished=None,
-                   username=rh_login.mask_username(username))
-    _signin_run["task"] = asyncio.create_task(_run_signin(username, password, mfa_code))
+                   username=rh_login.mask_username(username), slot=slot)
+    _signin_run["task"] = asyncio.create_task(_run_signin(username, password, mfa_code, slot))
     return await _signin_settled(12)
 
 
@@ -210,12 +239,12 @@ async def robinhood_status():
 
 @api.post("/robinhood/refresh")
 async def robinhood_refresh(request: Request):
-    """Renew the login now. Body {"which": "agentic" | "login"} renews one connection; without it, every connected one."""
+    """Renew the login now. Body {"which": "agentic" | "login" | "login2" ...} renews one connection; without it, every connected one."""
     try:
         which = str((await request.json()).get("which") or "") or None
     except Exception:  # noqa: BLE001 - no body is fine
         which = None
-    if which not in (None, rh_both.AGENTIC, rh_both.LOGIN):
+    if which not in (None, *rh_both.NAMES):
         raise HTTPException(status_code=400, detail="Unknown connection")
     try:
         await _bridge().tokens.force_refresh(which)
@@ -386,7 +415,7 @@ async def robinhood_logout(request: Request):
     if body.get("confirm") != "DISCONNECT":
         raise HTTPException(status_code=400, detail="Type DISCONNECT to confirm")
     which = str(body.get("which") or "").strip().lower()
-    if which not in ("", rh_both.AGENTIC, rh_both.LOGIN):
+    if which not in ("", *rh_both.NAMES):
         raise HTTPException(status_code=400, detail="Unknown connection")
     live = rh_both.connected()
     going = [which] if which else list(live)
@@ -410,12 +439,12 @@ async def robinhood_logout(request: Request):
                 config.update_settings({"ROBINHOOD_ACCOUNT_NUMBER": ""})      # the trading account is found again
 
     found = rh_both.stores()
-    if rh_both.LOGIN in going:
+    for slot in (name for name in going if rh_both.is_login(name)):
         task = _signin_run["task"]
-        if task and not task.done():
+        if task and not task.done() and _signin.get("slot", rh_both.LOGIN) == slot:
             task.cancel()
-        await rh_login.revoke(found[rh_both.LOGIN])     # ends the session at Robinhood too (best effort)
-        found[rh_both.LOGIN].clear()
+        await rh_login.revoke(found[slot])              # ends the session at Robinhood too (best effort)
+        found[slot].clear()
         _signin.update(state="idle", step=None, need=None, error=None)
     if rh_both.AGENTIC in going:
         found[rh_both.AGENTIC].clear()
@@ -457,7 +486,7 @@ async def _account_menu(refresh: bool = False) -> dict[str, Any]:
                       "shown": a["account_number"] == trading or a["account_number"] in used
                       or a["account_number"] not in hidden} for a in items],
         "trading_account": trading,
-        "method": "both" if len(live) == 2 else (live[0] if live else "agentic"),
+        "method": "both" if len(live) > 1 else (("login" if rh_both.is_login(live[0]) else "agentic") if live else "agentic"),
         # the trading account can be chosen when more than one account can take orders
         "can_choose_trading": sum(1 for a in items if a["tradable"]) > 1,
         "account_pinned": bool(config.ACCOUNT_NUMBER),

@@ -144,8 +144,8 @@ try:
     r = client.post(f"{BASE}/api/robinhood/login/cancel")
     check("POST /api/robinhood/login/cancel", r.status_code == 200, r.text[:120])
 
-    r = client.post(f"{BASE}/api/groww/settings", json={"exchange": "BSE", "product": "MIS"})
-    check("POST /api/groww/settings", r.status_code == 200 and r.json()["exchange"] == "BSE", r.text[:120])
+    r = client.post(f"{BASE}/api/groww/account", json={"which": "groww", "label": "Mine"})
+    check("POST /api/groww/account", r.status_code == 200 and r.json()["accounts"][0]["label"] == "Mine", r.text[:120])
 
     # a page that does not exist is still a 404
     check("an unknown page is 404", client.get(f"{BASE}/nope").status_code == 404)

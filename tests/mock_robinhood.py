@@ -24,7 +24,8 @@ PASSWORD = "correct-horse-battery"
 MFA_CODE = "123456"
 SMS_CODE = "654321"
 CLIENT_ID = "c82SH0WZOsabOXGP2sxqcj34FxkvfnWRZBKlBjFS"
-PEOPLE = ("plain@example.com", "mfa@example.com", "sms@example.com", "prompt@example.com", "noacct@example.com")
+PEOPLE = ("plain@example.com", "mfa@example.com", "sms@example.com", "prompt@example.com", "noacct@example.com",
+          "second@example.com")           # a second Robinhood customer, with an account of their own
 
 app = FastAPI()
 
@@ -49,7 +50,11 @@ ACCOUNTS = [
     {"account_number": "8RA22222", "type": "cash", "brokerage_account_type": "ira_roth", "option_level": None,
      "buying_power": "900.0000", "cash": "900.0000", "portfolio_cash": "900.0000", "deactivated": False,
      "cash_available_for_withdrawal": "0.0000", "cash_held_for_orders": "0.0000", "state": "active"},
+    {"account_number": "6QS33333", "type": "cash", "brokerage_account_type": "individual", "option_level": None,
+     "buying_power": "7000.0000", "cash": "7000.0000", "portfolio_cash": "7000.0000", "deactivated": False,
+     "cash_available_for_withdrawal": "7000.0000", "cash_held_for_orders": "0.0000", "state": "active"},
 ]
+SECOND = {"6QS33333"}                       # the account of second@example.com; the others belong to everyone else
 INSTRUMENTS = {
     "MARA": {"id": "11111111-aaaa-4aaa-8aaa-000000000001", "symbol": "MARA", "simple_name": "MARA Holdings", "name": "MARA Holdings, Inc.",
              "tradeable": True, "tradability": "tradable", "state": "active", "type": "stock", "fractional_tradability": "tradable"},
@@ -219,7 +224,8 @@ async def user(request: Request):
 def account_rows(request: Request, who: str) -> list[dict[str, Any]]:
     if who == "noacct@example.com":
         return []
-    return [{**a, "url": f"{base(request)}/accounts/{a['account_number']}/"} for a in ACCOUNTS]
+    mine = [a for a in ACCOUNTS if (a["account_number"] in SECOND) == (who == "second@example.com")]
+    return [{**a, "url": f"{base(request)}/accounts/{a['account_number']}/"} for a in mine]
 
 
 @app.get("/accounts/")

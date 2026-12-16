@@ -915,7 +915,7 @@
         error ? h("div", { class: "banner red" }, icon("x"), h("div", { class: "grow text" }, h("b", null, "That did not work. "), error)) : null,
         h("form", { class: "rh-signin-form", autocomplete: "off", onsubmit: async (e) => {
           e.preventDefault();
-          const body = { username: email.value.trim(), password: password.value };
+          const body = { username: email.value.trim(), password: password.value, slot: opts.slot || "" };
           if (!body.username || !body.password) return;
           remembered = body.username;
           btn.disabled = true; email.disabled = true; password.disabled = true;
@@ -1025,7 +1025,7 @@
   // ---------------------------------------------------------------- Groww: API key form
   // Groww gives an access token for an API key plus either the API secret (approved once a day
   // on the Groww Cloud API keys page) or a TOTP code from an authenticator app.
-  function growwForm(onDone) {
+  function growwForm(onDone, opts = {}) {
     // Three ways in, exactly as Groww offers them on the Trading APIs page.
     const modeSel = selectInput([
       ["token", "Access token — paste the daily token (simplest)"],
@@ -1037,11 +1037,11 @@
     const key = h("input", { class: "input", placeholder: "Your Groww API key", autocomplete: "off", spellcheck: "false" });
     const secret = h("input", { class: "input", type: "password", placeholder: "Your Groww API secret", autocomplete: "off" });
     const totp = h("input", { class: "input", type: "password", placeholder: "TOTP secret (base32, from the key page)", autocomplete: "off" });
-    const exchange = selectInput([["NSE", "NSE"], ["BSE", "BSE"]], "NSE", () => {}, { "aria-label": "Exchange" });
-    const product = selectInput([["CNC", "CNC — delivery"], ["MIS", "MIS — intraday"], ["NRML", "NRML — carry forward"]],
-      "CNC", () => {}, { "aria-label": "Product" });
+    // a name tells several Groww accounts apart ("Mine", "Dad"); it is optional
+    const label = h("input", { class: "input", name: "groww-label", maxlength: "40", placeholder: "For example: My account, Dad, HUF", autocomplete: "off", "aria-label": "Name for this account" });
     const errBox = h("div");
-    const btn = h("button", { class: "btn primary block", type: "submit" }, icon("plug"), "Connect Groww");
+    const btnText = opts.slot === "new" ? "Connect this Groww account" : "Connect Groww";
+    const btn = h("button", { class: "btn primary block", type: "submit" }, icon("plug"), btnText);
     const fields = h("div");
 
     const hint = (...parts) => h("p", { class: "small muted", style: { margin: "6px 0 0" } }, ...parts);
@@ -1077,8 +1077,8 @@
 
     function busy(on, text) {
       btn.disabled = on;
-      for (const el of [modeSel, token, key, secret, totp, exchange, product]) el.disabled = on;
-      put(clear(btn), on ? h("span", { class: "spinner" }) : icon("plug"), on ? text : "Connect Groww");
+      for (const el of [modeSel, token, key, secret, totp, label]) el.disabled = on;
+      put(clear(btn), on ? h("span", { class: "spinner" }) : icon("plug"), on ? text : btnText);
     }
 
     const form = h("form", { class: "groww-form", onsubmit: async (e) => {
@@ -1087,7 +1087,7 @@
       const mode = modeSel.value;
       const body = { mode, api_key: key.value.trim(), api_secret: secret.value.trim(),
         totp_secret: totp.value.trim(), access_token: token.value.trim(),
-        exchange: exchange.value, product: product.value };
+        slot: opts.slot || "", label: label.value.trim() };
       if (mode === "token" && body.access_token.length < 20) { showError("Paste the access token from your Groww Trading APIs page."); token.focus(); return; }
       if (mode !== "token" && !body.api_key) { showError("Enter your Groww API key."); key.focus(); return; }
       if (mode === "approval" && !body.api_secret) { showError("Enter the API secret that belongs to this key."); secret.focus(); return; }
@@ -1107,9 +1107,7 @@
     } },
       h("label", { class: "label" }, "How you sign in"), modeSel,
       fields,
-      h("div", { class: "grid two mt-12" },
-        h("div", null, h("label", { class: "label" }, "Exchange"), exchange),
-        h("div", null, h("label", { class: "label" }, "Product"), product)),
+      opts.withName ? [h("label", { class: "label mt-12" }, "Name for this account (optional)"), label] : null,
       errBox,
       h("div", { class: "mt-16" }, btn),
       h("p", { class: "small muted mt-8" }, "Whatever you paste is stored only on this computer, in ",
@@ -1382,7 +1380,7 @@
     const rhNode = h("a", { class: "node", href: "/robinhood" },
       h("span", { class: `node-icon ${connected ? "tone-green" : "tone-red"}` }, icon(connected ? "ok" : "plug")),
       h("span", { class: "node-text" }, h("b", null, `${brokerName()}`),
-        h("span", null, connected ? `Connected${rh.account ? `, account …${String(rh.account).slice(-4)}` : ""}` : "Not connected")));
+        h("span", null, connected ? `Connected${rh.account ? `, account ${acctShort(rh.account)}` : ""}` : "Not connected")));
     void tvOk; void live;
     const wire1 = h("div", { class: `wire ${!auto.following ? "off" : o.paused ? "warn" : "ok"}` });
     const wire2 = h("div", { class: `wire ${!connected || o.paused || !auto.following ? "off" : "ok"}` });
@@ -1889,7 +1887,7 @@
         h("div", null, h("span", null, "Invested"), h("b", null, money(live.invested))),
         h("div", null, h("span", null, "Cash"), h("b", null, money(live.cash))),
         h("div", null, h("span", null, "Buying power"), h("b", null, money(live.buying_power))),
-        h("div", null, h("span", null, "Account"), h("b", null, `…${String(live.account).slice(-4)}`)),
+        h("div", null, h("span", null, "Account"), h("b", null, `${acctShort(live.account)}`)),
       ] : null);
 
       // tiles
@@ -2347,20 +2345,26 @@
     const cons = s.connections || {};
     const agentic = cons.agentic || { logged_in: s.logged_in && s.method !== "login" };
     const viaLogin = cons.login || { logged_in: s.method === "login" };
+    const liveCount = Object.values(cons).filter((c) => c.logged_in).length;
+    const anyLogin = Object.entries(cons).some(([name, c]) => name !== "agentic" && c.logged_in);
     if (state.onRhMethod) state.onRhMethod(s.logged_in ? s.method : "agentic");
     const loginBox = h("div");
     const signBox = h("div");
 
     // The second way in: Robinhood email and password, right on this page.
-    function openSignIn(initial) {
+    function openSignIn(initial, slot) {
       clear(loginBox);
+      slot = slot || (initial && initial.slot) || "login";
+      const another = slot === "new" || (slot !== "login" && !(cons[slot] || {}).logged_in);
+      const again = !another && (cons[slot] || {}).logged_in;
       put(clear(signBox), h("div", { class: "result-card mt-16" },
-        h("div", null, h("b", null, viaLogin.logged_in ? "Sign in again with your Robinhood email and password" : "Connect with your Robinhood email and password"),
-          h("div", { class: "small muted" }, viaLogin.logged_in
-            ? "The current login keeps working until this sign-in has finished."
+        h("div", null, h("b", null, another ? "Connect another Robinhood login" : again ? "Sign in again with your Robinhood email and password" : "Connect with your Robinhood email and password"),
+          h("div", { class: "small muted" }, another
+            ? "Sign in with the email and password of the other Robinhood login. Its accounts are added next to the ones you already have; nothing that is connected changes."
+            : again ? "The current login keeps working until this sign-in has finished."
             : agentic.logged_in ? "One step, no address to copy. It adds your ordinary Robinhood accounts next to the Agentic one."
             : "One step, no address to copy. It trades your ordinary Robinhood accounts.")),
-        rhSignInForm(() => { state.session.robinhood_connected = true; state.session.broker_connected = true; toast("Robinhood is connected"); updateStatus(); showConnection(body); }, { initial }),
+        rhSignInForm(() => { state.session.robinhood_connected = true; state.session.broker_connected = true; toast("Robinhood is connected"); updateStatus(); showConnection(body); }, { initial, slot }),
         h("div", null, h("button", { class: "btn ghost sm", onclick: async () => { await api("/api/robinhood/signin/cancel", { method: "POST" }).catch(() => {}); clear(signBox); } }, "Close"))));
       signBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
@@ -2425,11 +2429,12 @@
       catch (ex) { toast(ex.message, "error"); showConnection(body); }
     } }, icon("refresh"), "Refresh token");
     const disconnectBtn = (which, other) => h("button", { class: "btn sm ghost", style: { color: "var(--red)" }, onclick: async () => {
-      const name = which === "login" ? "email and password" : "Robinhood Agentic";
-      const ok = await confirmModal({ title: `Disconnect ${name}?`, text: (which === "login"
+      const isLogin = which !== "agentic";
+      const name = isLogin ? `email and password${(cons[which] || {}).username ? ` (${cons[which].username})` : ""}` : "Robinhood Agentic";
+      const ok = await confirmModal({ title: `Disconnect ${name}?`, text: (isLogin
         ? "The saved login is deleted here and the session is ended at Robinhood. Your Robinhood password is not stored, so there is nothing else to remove."
         : "The saved login is deleted here. To fully remove access, also remove the agent in the Robinhood app.")
-        + (other.logged_in ? " Your other Robinhood connection stays connected." : ""), confirmLabel: "Disconnect", danger: true, typeToConfirm: "DISCONNECT" });
+        + (other ? " Your other Robinhood connections stay connected." : ""), confirmLabel: "Disconnect", danger: true, typeToConfirm: "DISCONNECT" });
       if (!ok) return;
       try {
         const st = await api("/api/robinhood/logout", { method: "POST", body: { confirm: "DISCONNECT", which } });
@@ -2445,7 +2450,7 @@
       const tone = !on ? "tone-gray" : c.problem ? "tone-amber" : "tone-green";
       return h("div", { class: `rh-conn${on ? " on" : ""}`, dataset: { conn: which } },
         h("div", { class: "rh-conn-head" },
-          h("div", null, h("b", null, title), which === "login" && c.username ? h("span", { class: "small muted" }, ` (${c.username})`) : null),
+          h("div", null, h("b", null, title), which !== "agentic" && c.username ? h("span", { class: "small muted" }, ` (${c.username})`) : null),
           h("span", { class: `badge ${tone}` }, !on ? "Not connected" : c.problem ? "Needs attention" : "Connected")),
         h("p", { class: "small muted" }, c.problem || about),
         on ? kv([
@@ -2461,18 +2466,25 @@
     const agenticPanel = panel(agentic, "agentic", "Robinhood Agentic",
       "Robinhood's own sign-in page. Trades the Agentic (bot) account; your other accounts are view only through it.",
       h("button", { class: `btn ${viaLogin.logged_in ? "" : "primary"}`, onclick: () => startLogin(false) }, icon("plug"), "Connect Robinhood"),
-      h("button", { class: "btn sm", onclick: () => startLogin(true) }, icon("key"), "Log in again"), viaLogin);
-    const loginPanel = s.login_method_enabled || viaLogin.logged_in ? panel(viaLogin, "login", "Email and password",
+      h("button", { class: "btn sm", onclick: () => startLogin(true) }, icon("key"), "Log in again"), liveCount > 1);
+    // every email + password login: the first one always has a panel, the others once connected
+    const loginNames = Object.keys(cons).filter((name) => name !== "agentic" && (name === "login" || cons[name].logged_in));
+    if (!loginNames.includes("login")) loginNames.unshift("login");
+    const loginPanels = s.login_method_enabled || anyLogin ? loginNames.map((name) => panel(name === "login" ? viaLogin : cons[name], name, "Email and password",
       "Signs in right here in one step. Trades your ordinary Robinhood accounts (individual, IRA…).",
-      h("button", { class: "btn", onclick: () => openSignIn() }, icon("key"), "Use email and password"),
-      h("button", { class: "btn sm", onclick: () => openSignIn() }, icon("key"), "Log in again"), agentic) : null;
-    const both = agentic.logged_in && viaLogin.logged_in;
+      h("button", { class: "btn", onclick: () => openSignIn(null, name) }, icon("key"), "Use email and password"),
+      h("button", { class: "btn sm", onclick: () => openSignIn(null, name) }, icon("key"), "Log in again"), liveCount > 1)) : [];
+    const loginPanel = loginPanels.length ? loginPanels : null;
+    const both = liveCount > 1;
+    const addLogin = s.can_add_login && anyLogin
+      ? h("button", { class: "btn mt-12", dataset: { act: "add-robinhood" }, onclick: () => openSignIn(null, "new") }, icon("plug"), "Connect another Robinhood login")
+      : null;
 
     const statusCard = card("Connection", null, h("div", { class: "card-body" },
       h("div", { class: "flex", style: { marginBottom: "16px" } },
         h("span", { class: `kpi-icon ${connected ? "tone-green" : "tone-red"}` }, icon(connected ? "ok" : "plug")),
         h("div", null, h("div", { style: { fontWeight: 650, fontSize: "16px" } }, connected ? "Connected to Robinhood" : "Not connected"),
-          h("div", { class: "small muted" }, s.login_problem || (both ? "Both connections are active. The accounts of both are in every account menu."
+          h("div", { class: "small muted" }, s.login_problem || (both ? `${liveCount} connections are active. The accounts of all of them are in every account menu.`
             : connected ? "Orders can be placed." : "Connect to place orders.")))),
       kv([
         ["Trading account", s.logged_in ? (s.account ? h("span", { class: "mono" }, s.account) : h("span", { class: "muted" }, "found on first order")) : null],
@@ -2480,9 +2492,11 @@
         ["Saved tools", s.logged_in ? num(s.tools_saved) : null],
       ], true),
       h("div", { class: "rh-conns" }, agenticPanel, loginPanel),
+      addLogin,
       loginPanel ? h("p", { class: "small muted mt-12" },
         h("b", null, "Two ways to connect. "), "You can use one, or both at the same time. Robinhood Agentic reaches the Agentic (bot) account; email and password reaches your ordinary accounts. ",
-        "With both connected, every account appears in the account menus and each order goes through the connection its account belongs to.") : null,
+        `You can also connect more than one Robinhood login with email and password (up to ${s.max_logins || 5}). `,
+        "Every account of every connection appears in the account menus, and each order goes through the connection its account belongs to.") : null,
       loginBox, signBox));
 
     put(clear(body), statusCard);
@@ -2521,14 +2535,14 @@
     }
 
     async function trade(a) {
-      const ok = await confirmModal({ title: `Trade with …${String(a.account_number).slice(-4)}?`,
-        text: `From now on orders you place by hand (the Trade page, the order tester) go to your ${typeText(a)} account …${String(a.account_number).slice(-4)}, and the dashboard shows that account. Your ticker subscriptions are not moved: each keeps trading in the account chosen for it on the Auto trading page.`,
+      const ok = await confirmModal({ title: `Trade with ${acctShort(a.account_number)}?`,
+        text: `From now on orders you place by hand (the Trade page, the order tester) go to your ${typeText(a)} account ${acctShort(a.account_number)}, and the dashboard shows that account. Your ticker subscriptions are not moved: each keeps trading in the account chosen for it on the Auto trading page.`,
         confirmLabel: "Use this account" });
       if (!ok) return;
       try {
         await api("/api/robinhood/accounts/trading", { method: "POST", body: { account: a.account_number } });
         setViewAccount("");
-        toast(`Orders now go to …${String(a.account_number).slice(-4)}`);
+        toast(`Orders now go to ${acctShort(a.account_number)}`);
         updateStatus();
         showAccounts(body);
       } catch (ex) { toast(ex.message, "error", 7000); }
@@ -2542,7 +2556,7 @@
       return h("div", { class: "acct-row" },
         sw,
         h("div", { class: "grow" },
-          h("div", { class: "acct-name" }, h("span", { class: "mono" }, `…${String(a.account_number).slice(-4)}`), " ", typeText(a),
+          h("div", { class: "acct-name" }, h("span", { class: "mono" }, `${acctShort(a.account_number)}`), " ", typeText(a),
             a.trading ? h("span", { class: "badge tone-green" }, "Trading account") : null,
             a.connection_label && menu.method === "both" ? h("span", { class: "badge tone-gray" }, `via ${a.connection_label}`) : null,
             a.agent_account && menu.method !== "both" ? h("span", { class: "badge tone-gray" }, "Agentic account") : null),
@@ -2668,93 +2682,119 @@
     for (const [id, label] of tabs) tabBar.appendChild(h("button", { dataset: { tab: id }, onclick: () => show(id) }, label));
     put(clear(root),
       h("div", { class: "page-head" }, h("div", null, h("p", null,
-        "Your Groww connection and live account data (read-only). Orders are placed on NSE or BSE in the CASH segment."))),
+        "Your Groww accounts and their live data (read-only). Shares are bought and sold on NSE or BSE, whichever the share is listed on."))),
       tabBar, body);
     await show(state.gwTab);
   };
 
+  // The Connection tab of the Groww page: every connected Groww account with its own buttons,
+  // and a way to connect one more.
   async function showGrowwConnection(body) {
     clear(body).appendChild(loadingBox());
     let s;
     try { s = await api("/api/groww/status"); } catch (e) { clear(body).appendChild(errorBox(e)); return; }
-    const connected = s.logged_in && !s.login_problem;
-    const again = h("div");
+    const list = s.accounts || [];
+    const connected = s.connected && !s.login_problem;
+    const formBox = h("div");
+    const done = (text) => () => { state.session.broker_connected = true; state.session.groww_connected = true; toast(text); updateStatus(); showGrowwConnection(body); };
+    const keysLink = () => h("a", { href: "https://groww.in/trade-api/api-keys", target: "_blank", rel: "noopener noreferrer" }, "groww.in/trade-api/api-keys");
 
-    const reconnect = () => put(clear(again), h("div", { class: "result-card mt-16" },
-      h("b", null, "Connect with a new API key"),
-      growwForm(() => { toast("Groww is connected"); updateStatus(); showGrowwConnection(body); })));
-
-    const exchange = selectInput([["NSE", "NSE"], ["BSE", "BSE"]], s.exchange || "NSE", () => {}, { "aria-label": "Exchange" });
-    const product = selectInput([["CNC", "CNC — delivery"], ["MIS", "MIS — intraday"], ["NRML", "NRML — carry forward"]],
-      s.product || "CNC", () => {}, { "aria-label": "Product" });
-
-    const actions = h("div", { class: "btn-row" });
-    if (s.connected) {
-      put(actions,
-        s.renewable === false ? null : h("button", { class: "btn", onclick: async (e) => {
-          const b = e.currentTarget;
-          b.disabled = true;
-          const before = b.textContent;
-          put(clear(b), h("span", { class: "spinner" }), "Renewing\u2026");
-          try { await api("/api/groww/refresh", { method: "POST" }); toast("New access token from Groww"); showGrowwConnection(body); updateStatus(); }
-          catch (ex) { toast(ex.message, "error", 9000); b.disabled = false; put(clear(b), icon("refresh"), before || "Renew token"); }
-        } }, icon("refresh"), "Renew token"),
-        h("button", { class: "btn", onclick: reconnect }, icon("key"), "Use another key"),
-        h("button", { class: "btn ghost", style: { color: "var(--red)" }, onclick: async () => {
-          const ok = await confirmModal({ title: "Disconnect Groww?", text: "The saved API key is deleted from this computer. Your subscriptions stay, but no orders can be placed until you connect again.", confirmLabel: "Disconnect", danger: true, typeToConfirm: "DISCONNECT" });
-          if (!ok) return;
-          try {
-            await api("/api/groww/disconnect", { method: "POST", body: { confirm: "DISCONNECT" } });
-            state.session.broker_connected = false; state.session.groww_connected = false;
-            try { sessionStorage.setItem("tb-skip-connect", "1"); } catch (e2) { /* fine */ }
-            toast("Disconnected"); updateStatus(); showGrowwConnection(body);
-          } catch (ex) { toast(ex.message, "error"); }
-        } }, icon("logout"), "Disconnect"));
+    function openForm(title, about, opts, text) {
+      put(clear(formBox), h("div", { class: "result-card mt-16", dataset: { form: opts.slot || "" } },
+        h("div", null, h("b", null, title), h("div", { class: "small muted" }, about)),
+        growwForm(done(text), opts),
+        h("div", null, h("button", { class: "btn ghost sm", onclick: () => clear(formBox) }, "Close"))));
+      formBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
 
+    const change = async (payload, text) => {
+      try { await api("/api/groww/account", { method: "POST", body: payload }); toast(text); updateStatus(); showGrowwConnection(body); }
+      catch (ex) { toast(ex.message, "error", 8000); }
+    };
+
+    // One panel per connected Groww account.
+    const panel = (c) => {
+      const tone = c.problem ? "tone-amber" : "tone-green";
+      const name = h("input", { class: "input", value: c.label, maxlength: "40", "aria-label": "Account name", style: { maxWidth: "220px" } });
+      const renameRow = h("div", { class: "btn-row mt-8", style: { display: "none" } }, name,
+        h("button", { class: "btn sm", onclick: () => change({ which: c.which, label: name.value.trim() }, "Name saved") }, "Save name"));
+      return h("div", { class: "rh-conn on", dataset: { conn: c.which } },
+        h("div", { class: "rh-conn-head" },
+          h("div", null, h("b", null, c.label), c.trading && list.length > 1 ? h("span", { class: "badge tone-indigo", style: { marginLeft: "8px" } }, "Trading account") : null),
+          h("span", { class: `badge ${tone}` }, c.problem ? "Needs attention" : "Connected")),
+        h("p", { class: "small muted" }, c.problem || (c.mode === "totp" ? "API key + TOTP: renews by itself, nothing expires."
+          : c.mode === "token" ? "A pasted access token: paste a new one each day after 6:00 AM India time."
+          : "API key + secret: approve the key once a day on Groww.")),
+        kv([
+          [c.mode === "token" ? "Access token" : "API key", c.api_key_masked ? h("span", { class: "mono" }, c.api_key_masked) : null],
+          ["Valid for", c.logged_in ? duration(c.token_expires_in) : "not fetched yet"],
+          ["Last renewed", c.last_refresh_at ? `${fmtFull(c.last_refresh_at)} (${rel(c.last_refresh_at)})` : null],
+          ["Connected", c.logged_in_at ? fmtFull(c.logged_in_at) : null],
+        ], true),
+        renameRow,
+        h("div", { class: "btn-row mt-12" },
+          !c.trading && list.length > 1 ? h("button", { class: "btn sm primary", dataset: { act: "trade-with" }, onclick: async () => {
+            const ok = await confirmModal({ title: `Trade with ${c.label}?`,
+              text: `From now on orders you place by hand go to ${c.label}, and the dashboard shows that account. Subscriptions keep trading in the account they were set up with.`,
+              confirmLabel: "Use this account" });
+            if (ok) change({ which: c.which, trading: true }, `Orders now go to ${c.label}`);
+          } }, icon("check"), "Use for trading") : null,
+          c.renewable === false ? null : h("button", { class: "btn sm", onclick: async (e) => {
+            const b = e.currentTarget;
+            b.disabled = true;
+            put(clear(b), h("span", { class: "spinner" }), "Renewing…");
+            try { await api("/api/groww/refresh", { method: "POST", body: { which: c.which } }); toast("New access token from Groww"); showGrowwConnection(body); updateStatus(); }
+            catch (ex) { toast(ex.message, "error", 9000); b.disabled = false; put(clear(b), icon("refresh"), "Renew token"); }
+          } }, icon("refresh"), "Renew token"),
+          h("button", { class: "btn sm", onclick: () => openForm(`A new key for ${c.label}`,
+            "The current key keeps working until the new one has been checked.", { slot: c.which }, "Groww is connected") }, icon("key"), c.mode === "token" ? "Paste a new token" : "Use another key"),
+          h("button", { class: "btn sm", onclick: () => { const open = renameRow.style.display === "none"; renameRow.style.display = open ? "" : "none"; if (open) { name.focus(); name.select(); } } }, "Rename"),
+          h("button", { class: "btn sm ghost", style: { color: "var(--red)" }, onclick: async () => {
+            const ok = await confirmModal({ title: `Disconnect ${c.label}?`,
+              text: "The saved key of this Groww account is deleted here." + (list.length > 1 ? " Your other Groww accounts stay connected."
+                : " Your subscriptions stay, but no orders can be placed until you connect again."),
+              confirmLabel: "Disconnect", danger: true, typeToConfirm: "DISCONNECT" });
+            if (!ok) return;
+            try {
+              const st = await api("/api/groww/disconnect", { method: "POST", body: { confirm: "DISCONNECT", which: c.which } });
+              state.session.groww_connected = !!st.connected;
+              state.session.broker_connected = !!st.connected;
+              if (!st.connected) { try { sessionStorage.setItem("tb-skip-connect", "1"); } catch (e2) { /* fine */ } }
+              toast("Disconnected"); updateStatus(); showGrowwConnection(body);
+            } catch (ex) { toast(ex.message, "error", 9000); }
+          } }, icon("logout"), "Disconnect")));
+    };
+
+    const anyToken = list.some((c) => c.mode === "token");
+    const anyApproval = list.some((c) => c.mode === "approval");
     const statusCard = card("Connection", null, h("div", { class: "card-body" },
       h("div", { class: "flex", style: { marginBottom: "16px" } },
         h("span", { class: `kpi-icon ${connected ? "tone-green" : "tone-red"}` }, icon(connected ? "ok" : "plug")),
         h("div", null, h("div", { style: { fontWeight: 650, fontSize: "16px" } }, connected ? "Connected to Groww" : "Not connected"),
-          h("div", { class: "small muted" }, s.login_problem || (connected ? "Orders can be placed." : "Add your API key to place orders.")))),
-      s.connected ? kv([
-        ["Sign-in", s.mode === "totp" ? "API key + TOTP (renews by itself)"
-          : s.mode === "token" ? "A pasted access token (paste a new one each day after 6:00 AM IST)"
-          : "API key + secret (approve daily on Groww)"],
-        [s.mode === "token" ? "Access token" : "API key", s.api_key_masked ? h("span", { class: "mono" }, s.api_key_masked) : null],
-        ["Access token", s.logged_in ? `valid for ${duration(s.token_expires_in)}` : "not fetched yet"],
-        ["Last renewed", s.last_refresh_at ? `${fmtFull(s.last_refresh_at)} (${rel(s.last_refresh_at)})` : null],
-        ["Connected", s.logged_in_at ? fmtFull(s.logged_in_at) : null],
-        ["Orders use", `${s.exchange || "NSE"} · ${s.product || "CNC"} · CASH segment`],
-        ["Server", h("span", { class: "mono small" }, s.server_url)],
-      ], true) : null,
-      s.mode === "token" && s.connected
-        ? h("div", { class: "banner amber mt-12" }, icon("info"), h("div", { class: "grow text" },
-            "A pasted access token stops working every day at 6:00 AM India time. When orders start failing with "
-            + "\u201cyour access token has expired\u201d, make a new one at ",
-            h("a", { href: "https://groww.in/trade-api/api-keys", target: "_blank", rel: "noopener noreferrer" }, "groww.in/trade-api/api-keys"),
-            " and press \u201cUse another key\u201d. The TOTP flow never expires."))
-        : s.mode === "approval" && s.connected
-        ? h("div", { class: "banner amber mt-12" }, icon("info"), h("div", { class: "grow text" },
-            "With the key + secret flow Groww needs the key approved once a day. If orders stop with “refused the API key”, approve it at ",
-            h("a", { href: "https://groww.in/trade-api/api-keys", target: "_blank", rel: "noopener noreferrer" }, "groww.in/trade-api/api-keys"),
-            " and press Renew token. The TOTP flow has no daily step."))
+          h("div", { class: "small muted" }, s.login_problem || (list.length > 1
+            ? `${list.length} Groww accounts are connected. Each subscription says which one it trades in.`
+            : connected ? "Orders can be placed." : "Add your API key to place orders.")))),
+      list.length ? h("div", { class: "rh-conns" }, list.map(panel)) : null,
+      list.length && s.can_add ? h("button", { class: "btn mt-12", dataset: { act: "add-groww" }, onclick: () => openForm("Connect another Groww account",
+        "Use the key or token of the other Groww account. It is added next to the ones you already have; nothing that is connected changes.",
+        { slot: "new", withName: true }, "The Groww account is connected") }, icon("plug"), "Connect another Groww account") : null,
+      list.length && !s.can_add ? h("p", { class: "small muted mt-12" }, `You have connected ${s.max_accounts} Groww accounts, which is the most ProfitBridge keeps. Disconnect one to add another.`) : null,
+      formBox,
+      anyToken ? h("div", { class: "banner amber mt-12" }, icon("info"), h("div", { class: "grow text" },
+          "A pasted access token stops working every day at 6:00 AM India time. When orders start failing with "
+          + "“your access token has expired”, make a new one at ", keysLink(),
+          " and press “Paste a new token”. The TOTP flow never expires."))
+        : anyApproval ? h("div", { class: "banner amber mt-12" }, icon("info"), h("div", { class: "grow text" },
+          "With the key + secret flow Groww needs the key approved once a day. If orders stop with “refused the API key”, approve it at ", keysLink(),
+          " and press Renew token. The TOTP flow has no daily step."))
         : null,
-      s.connected ? h("div", { class: "setting-row mt-12" },
-        h("div", { class: "info" }, h("b", null, "Exchange and product"),
-          h("span", null, "Used for every new order. CNC is delivery, MIS is intraday.")),
-        h("div", { class: "control", style: { gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" } }, exchange, product,
-          h("button", { class: "btn sm", onclick: async () => {
-            try { await api("/api/groww/settings", { method: "POST", body: { exchange: exchange.value, product: product.value } }); toast("Saved"); showGrowwConnection(body); }
-            catch (ex) { toast(ex.message, "error"); }
-          } }, "Save"))) : null,
-      h("div", { class: "mt-16" }, actions),
-      again,
-      s.connected ? null : growwForm(() => { state.session.broker_connected = true; state.session.groww_connected = true; toast("Groww is connected"); updateStatus(); showGrowwConnection(body); })));
+      list.length ? null : growwForm(done("Groww is connected"), { withName: true })));
 
     const notes = card("What works with Groww", null, h("div", { class: "card-body" },
       h("ul", { class: "steps" },
-        h("li", null, h("b", null, "Stocks on NSE and BSE"), " — market, limit, stop-loss and stop-loss-market orders in the CASH segment."),
+        h("li", null, h("b", null, "Several Groww accounts"), ` — connect up to ${s.max_accounts || 5}. Choose the account for each subscription on the Auto trading page.`),
+        h("li", null, h("b", null, "Stocks on NSE and BSE"), " — nothing to choose: a share is bought on NSE when it is listed there, otherwise on BSE. Market, limit, stop-loss and stop-loss-market orders."),
+        h("li", null, h("b", null, "Delivery orders"), " — shares are bought to hold (CNC), which is what a signal that sells days later needs."),
         h("li", null, h("b", null, "Whole shares only"), " — India has no fractional shares, so every quantity is rounded down."),
         h("li", null, h("b", null, "Market hours 9:15 – 15:30 IST"), " — there are no extended hours, so signals outside those hours are skipped and recorded."),
         h("li", null, h("b", null, "Closed trades and profit"), " — worked out by ProfitBridge from your own filled orders, because Groww has no realized-profit list."),
@@ -2764,6 +2804,13 @@
   }
 
   // ---------------------------------------------------------------- accounts (shared by Trade and Robinhood pages)
+  // "…1234" for a Robinhood account; "Groww", "Groww 2" for a Groww one (it has no number)
+  function isGrowwAccount(number) { return /^GROWW\d*$/i.test(String(number || "")); }
+  function acctShort(number) {
+    const text = String(number || "");
+    if (isGrowwAccount(text)) return text.length > 5 ? `Groww ${text.slice(5)}` : "Groww";
+    return `…${text.slice(-4)}`;
+  }
   function getViewAccount() {
     if (state.viewAccount === undefined) {
       try { state.viewAccount = localStorage.getItem("tb-account") || ""; } catch (e) { state.viewAccount = ""; }
@@ -2775,8 +2822,9 @@
     try { localStorage.setItem("tb-account", state.viewAccount); } catch (e) { /* ignore */ }
   }
   function accountLabel(a) {
+    if (isGrowwAccount(a.account_number)) return a.nickname || acctShort(a.account_number);
     const name = a.nickname || (a.type ? String(a.type).replace(/_/g, " ") : "account");
-    return `…${String(a.account_number).slice(-4)}  ${name}  ${a.agent_account ? "(Agentic account)" : a.tradable ? "" : "(view only)"}`.trim();
+    return `${acctShort(a.account_number)}  ${name}  ${a.agent_account ? "(Agentic account)" : a.tradable ? "" : "(view only)"}`.trim();
   }
   function accountSelect(accounts, current, onChange) {
     const sel = selectInput(accounts.map((a) => [a.account_number, accountLabel(a)]), current, onChange, { "aria-label": "Account", style: { minWidth: "270px", width: "auto" } });
@@ -3000,11 +3048,11 @@
         accountSelect(snap.accounts || [], snap.account, (v) => { setViewAccount(v === snap.trading_account ? "" : v); put(clear(positionsBox), loadingBox("Loading account…")); loadSnapshot(false); }),
         h("span", { class: `badge ${tradable ? "tone-green" : "tone-gray"}` }, tradable ? "Trading account" : "View only"));
       put(clear(noticeBox), tradable ? null : h("div", { class: "banner blue" }, icon("info"),
-        h("div", { class: "grow text" }, h("b", null, `You are viewing account …${String(snap.account).slice(-4)}. `),
-          `Robinhood lets the agent trade only account …${String(snap.trading_account).slice(-4)}, so orders from this page always go there. To trade with this account's money, move it to …${String(snap.trading_account).slice(-4)} in the Robinhood app (Transfers).`),
+        h("div", { class: "grow text" }, h("b", null, `You are viewing account ${acctShort(snap.account)}. `),
+          `Robinhood lets the agent trade only account ${acctShort(snap.trading_account)}, so orders from this page always go there. To trade with this account's money, move it to ${acctShort(snap.trading_account)} in the Robinhood app (Transfers).`),
         h("button", { class: "btn sm", onclick: () => { setViewAccount(""); loadSnapshot(false); } }, "Show trading account")));
       put(clear(summaryBox),
-        tile(tradable ? "Trading account" : "Viewing account", `…${String(snap.account).slice(-4)}${current.type ? `, ${String(current.type).replace(/_/g, " ")}` : ""}`),
+        tile(tradable ? "Trading account" : "Viewing account", `${acctShort(snap.account)}${current.type ? `, ${String(current.type).replace(/_/g, " ")}` : ""}`),
         state.hasOptions ? tile("Options level", current.option_level ? String(current.option_level).replace(/option_level_/, "Level ") : "Not enabled") : null,
         tile("Buying power", money(p.buying_power)),
         tile("Account value", money(p.total_value)),
@@ -3812,7 +3860,8 @@
     const acctName = (number) => {
       const a = (d.accounts || []).find((x) => x.account_number === number);
       const kind = a ? (a.nickname || (a.type ? String(a.type).replace(/_/g, " ") : "")) : "";
-      return `…${String(number || "").slice(-4)}${kind ? ` ${kind}` : ""}${a && a.agent_account ? " (Agentic)" : ""}`;
+      if (isGrowwAccount(number)) return (a && a.nickname) || acctShort(number);
+      return `${acctShort(number || "")}${kind ? ` ${kind}` : ""}${a && a.agent_account ? " (Agentic)" : ""}`;
     };
     const acctOf = (t) => {
       const want = chosen.get(t.symbol);
@@ -4337,7 +4386,7 @@
     const doing = card("What they set up", null, h("div", { class: "card-body" }, kv([
       ["Country", b.country_chosen ? `${b.country_label} (${b.broker_label})` : h("span", { class: "muted" }, "Not chosen yet (stopped at the first screen)")],
       ["Broker", connection],
-      ["Trading account", d.trading_account ? h("span", { class: "mono" }, `…${String(d.trading_account).slice(-4)}`) : null],
+      ["Trading account", d.trading_account ? h("span", { class: "mono" }, `${acctShort(d.trading_account)}`) : null],
       ["Subscriptions", d.subscriptions.length ? d.subscriptions.map((x) => x.symbol).join(", ") : "None"],
       ["Signals traded for them", sr.placed || sr.skipped || sr.failed ? `${sr.placed || 0} placed, ${sr.skipped || 0} skipped, ${sr.failed || 0} failed` : "None"],
       ["Orders", orderTotal ? `${orderTotal} in total, ${liveOrders} live` : "None"],
@@ -4383,7 +4432,7 @@
         { label: "Ticker", render: (x) => h("b", null, x.symbol) },
         { label: "Money", cls: "num", render: (x) => money(x.capital) },
         { label: "Now", render: (x) => ({ flat: "Waiting for a buy", long: `Holding ${num(x.qty)}`, buying: "Buying", selling: "Selling" }[x.state] || x.state) },
-        { label: "Account", render: (x) => (x.account ? h("span", { class: "mono" }, `…${String(x.account).slice(-4)}`) : null) },
+        { label: "Account", render: (x) => (x.account ? h("span", { class: "mono" }, `${acctShort(x.account)}`) : null) },
         { label: "Trades", cls: "num", render: (x) => num(x.trades) },
         { label: "Profit", cls: "num", render: (x) => h("span", { class: `num-${toneOf(x.realized)}` }, signedMoney(x.realized)) },
         { label: "Since", render: (x) => fmtTime(x.created_at) },
@@ -4525,7 +4574,7 @@
         countries.map((c) => [c.code, `${c.label} — ${c.broker_label} (${c.currency})`])),
       h("div", { class: "setting-row" }, h("div", { class: "info" }, h("b", null, `${s.broker_label} connection`),
         h("span", null, s.broker === "groww"
-          ? "Your Groww API key, exchange and product."
+          ? "Your Groww accounts and their keys."
           : "Your Robinhood login, accounts and live data.")),
         h("div", { class: "control" }, h("a", { class: "btn sm", href: s.broker === "groww" ? "/groww" : "/robinhood" },
           icon("plug"), `Open ${s.broker_label}`))),

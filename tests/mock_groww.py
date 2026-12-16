@@ -27,9 +27,17 @@ def fail(code, message, status=400):
     return JSONResponse({"status": "FAILURE", "error": {"code": code, "message": message}}, status_code=status)
 
 
+# a second Groww customer: another pasted token, another balance, no holdings
+SECOND_TOKEN = "eyJhbGciOiJFUzI1NiJ9.eyJleHAiOjQ4ODMyNTc2MDB9.second-customer-signature"
+
+
+def _second(request: Request) -> bool:
+    return request.headers.get("authorization") == f"Bearer {SECOND_TOKEN}"
+
+
 def _auth(request: Request, token=TOKEN) -> bool:
     given = request.headers.get("authorization")
-    ok_token = given in (f"Bearer {token}", f"Bearer {PASTED_TOKEN}")
+    ok_token = given in (f"Bearer {token}", f"Bearer {PASTED_TOKEN}", f"Bearer {SECOND_TOKEN}")
     return ok_token and request.headers.get("x-api-version") == "1.0"
 
 
@@ -61,6 +69,11 @@ async def token(request: Request):
 async def margins(request: Request):
     if not _auth(request):
         return fail("GA005", "not authorised", 401)
+    if _second(request):
+        return ok({"clear_cash": 50000.75, "net_margin_used": 0, "brokerage_and_charges": 0, "collateral_used": 0,
+                   "collateral_available": 0, "adhoc_margin": 0,
+                   "equity_margin_details": {"net_equity_margin_used": 0, "cnc_margin_used": 0, "mis_margin_used": 0,
+                                             "cnc_balance_available": 50000.75, "mis_balance_available": 50000.75}})
     return ok({"clear_cash": 125000.5, "net_margin_used": 20000, "brokerage_and_charges": 35.4,
                "collateral_used": 0, "collateral_available": 0, "adhoc_margin": 0,
                "equity_margin_details": {"net_equity_margin_used": 20000, "cnc_margin_used": 20000,
@@ -72,6 +85,8 @@ async def margins(request: Request):
 async def holdings(request: Request):
     if not _auth(request):
         return fail("GA005", "not authorised", 401)
+    if _second(request):
+        return ok({"holdings": []})
     return ok({"holdings": [
         {"isin": "INE002A01018", "trading_symbol": "RELIANCE", "quantity": 12, "average_price": 1290.5,
          "pledge_quantity": 0, "demat_locked_quantity": 0, "groww_locked_quantity": 0, "repledge_quantity": 0,
@@ -157,7 +172,7 @@ async def create(request: Request):
         return fail("GA001", f"order_reference_id '{ref}' must be 8-20 alphanumeric characters")
     SEQ["n"] += 1
     oid = f"GMK{SEQ['n']:06d}"
-    ORDERS[oid] = {**body, "groww_order_id": oid, "order_status": "NEW", "filled_quantity": 0,
+    ORDERS[oid] = {**body, "customer": "second" if _second(request) else "first", "groww_order_id": oid, "order_status": "NEW", "filled_quantity": 0,
                    "remaining_quantity": body["quantity"], "average_fill_price": 0,
                    "created_at": time.strftime("%Y-%m-%d %H:%M:%S"), "exchange_time": None,
                    "trade_date": time.strftime("%Y-%m-%d"), "amo_status": "NA", "remark": "",

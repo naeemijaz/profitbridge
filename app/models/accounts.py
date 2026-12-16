@@ -308,8 +308,8 @@ def list_users() -> list[dict[str, Any]]:
         row["sessions"] = (seen.get(row["id"]) or {}).get("sessions", 0)
         row["subscriptions"] = subs.get(row["id"], 0)
         row["last_ip"] = last_ip(row["id"])
-        row["robinhood_connected"] = robinhood_file(row["id"]).exists() or robinhood_login_file(row["id"]).exists()
-        row["groww_connected"] = groww_file(row["id"]).exists()
+        row["robinhood_connected"] = _any_login(row["id"], groww=False)
+        row["groww_connected"] = _any_login(row["id"], robinhood=False)
         info = brokers.info(row["id"])
         row["country"] = info["code"]
         row["broker"] = info["broker"]
@@ -347,15 +347,33 @@ def robinhood_file(user_id: int | None = None) -> Path:
     return folder / "robinhood_auth.json"
 
 
-def robinhood_login_file(user_id: int | None = None) -> Path:
-    """The Robinhood email + password login (REST)."""
+MAX_CONNECTIONS = 5            # how many logins of one kind a person may have side by side
+ROBINHOOD_LOGIN_SLOTS = ["login"] + [f"login{n}" for n in range(2, MAX_CONNECTIONS + 1)]
+GROWW_SLOTS = ["groww"] + [f"groww{n}" for n in range(2, MAX_CONNECTIONS + 1)]
+
+
+def robinhood_login_file(user_id: int | None = None, slot: str = "login") -> Path:
+    """A Robinhood email + password login (REST). A person may have several, one file each:
+    robinhood_login_auth.json, robinhood_login2_auth.json, ..."""
     folder = user_dir(user_id)
     _split_robinhood_logins(folder)
-    return folder / "robinhood_login_auth.json"
+    if slot not in ROBINHOOD_LOGIN_SLOTS:
+        raise ValueError(f"Unknown Robinhood connection '{slot}'")
+    return folder / f"robinhood_{slot}_auth.json"
 
 
-def groww_file(user_id: int | None = None) -> Path:
-    return user_dir(user_id) / "groww_auth.json"
+def groww_file(user_id: int | None = None, slot: str = "groww") -> Path:
+    """A Groww login. A person may have several: groww_auth.json, groww2_auth.json, ..."""
+    if slot not in GROWW_SLOTS:
+        raise ValueError(f"Unknown Groww connection '{slot}'")
+    return user_dir(user_id) / f"{slot}_auth.json"
+
+
+def _any_login(user_id: int | None, robinhood: bool = True, groww: bool = True) -> bool:
+    if robinhood and (robinhood_file(user_id).exists()
+                      or any(robinhood_login_file(user_id, slot).exists() for slot in ROBINHOOD_LOGIN_SLOTS)):
+        return True
+    return groww and any(groww_file(user_id, slot).exists() for slot in GROWW_SLOTS)
 
 
 def broker_file(user_id: int | None = None) -> Path:
@@ -363,11 +381,18 @@ def broker_file(user_id: int | None = None) -> Path:
     from app import brokers
 
     if brokers.broker(user_id) == brokers.GROWW:
+        for slot in GROWW_SLOTS:
+            if groww_file(user_id, slot).exists():
+                return groww_file(user_id, slot)
         return groww_file(user_id)
-    # Robinhood: either connection counts. The Agentic file is named first, for code that
-    # only wants a path; when only the email + password login exists, that one is returned.
-    agentic, login = robinhood_file(user_id), robinhood_login_file(user_id)
-    return login if login.exists() and not agentic.exists() else agentic
+    # Robinhood: any connection counts. The Agentic file is named first, for code that
+    # only wants a path; when only an email + password login exists, that one is returned.
+    agentic = robinhood_file(user_id)
+    if not agentic.exists():
+        for slot in ROBINHOOD_LOGIN_SLOTS:
+            if robinhood_login_file(user_id, slot).exists():
+                return robinhood_login_file(user_id, slot)
+    return agentic
 
 
 def broker_connected(user_id: int | None = None) -> bool:
@@ -376,7 +401,7 @@ def broker_connected(user_id: int | None = None) -> bool:
 
 def any_broker_connected(user_id: int | None = None) -> bool:
     """True when either login file exists (used when the app starts)."""
-    return robinhood_file(user_id).exists() or robinhood_login_file(user_id).exists() or groww_file(user_id).exists()
+    return _any_login(user_id)
 
 
 def create_user(email: str, password: str, name: str = "") -> User:
@@ -900,14 +925,13 @@ def set_subscription_account(user_id: int, symbol: str, account: str) -> dict[st
     return get_subscription(user_id, symbol) or {}
 
 
-def pin_subscription_accounts(user_id: int, account: str) -> int:
-    """Subscriptions that never had an account chosen get `account` written in, so they stay
-    where they have been trading when the person's default trading account changes."""
-    rows = _rows("SELECT id FROM subscriptions WHERE user_id = ? AND (account IS NULL OR account = '')", (user_id,))
-    if rows:
-        _run("UPDATE subscriptions SET account = ?, updated_at = ? WHERE user_id = ? AND (account IS NULL OR account = '')",
-             (account, time.time(), user_id))
-    return len(rows)
+def pin_subscription_accounts(user_id: int, account: str, market: str = "US") -> int:
+    """Subscriptions of one market that never had an account chosen get `account` written in,
+    so they stay where they have been trading when the person's default trading account changes."""
+    ids = [sub["id"] for sub in user_subscriptions(user_id, market) if not sub.get("account")]
+    for sub_id in ids:
+        _run("UPDATE subscriptions SET account = ?, updated_at = ? WHERE id = ?", (account, time.time(), sub_id))
+    return len(ids)
 
 
 def change_amount(user_id: int, symbol: str, amount: Any) -> dict[str, Any]:

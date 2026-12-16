@@ -62,7 +62,7 @@ async def main():
     # ---------------------------------------------------------------- the session speaks Robinhood tool names
     bridge = app.get_bridge(user)
     check("bridge picked groww", bridge.broker == "groww")
-    check("bridge session is a Groww session", isinstance(bridge.rh, groww_client.GrowwSession))
+    check("bridge session is a Groww session", app.is_groww(bridge.rh))
 
     session = bridge.rh
     accs = rh_client.result_to_dict(await session.call_tool("get_accounts", {}))

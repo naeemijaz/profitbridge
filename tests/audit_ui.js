@@ -25,7 +25,9 @@ const note = (where, what) => { const line = `${where}: ${what}`; if (!problems.
   where = "setup";
   await call("/api/signup", { email: "audit@example.com", password: "password123", name: "Audit Person" });
   await call("/api/broker/country", { country: "IN" });
-  const g = await call("/api/groww/connect", { mode: "approval", api_key: "test-api-key-123456", api_secret: "test-api-secret-abcdef", exchange: "NSE", product: "CNC" });
+  const g = await call("/api/groww/connect", { mode: "approval", api_key: "test-api-key-123456", api_secret: "test-api-secret-abcdef", label: "Mine" });
+  const g2 = await call("/api/groww/connect", { mode: "token", access_token: "eyJhbGciOiJFUzI1NiJ9.eyJleHAiOjQ4ODMyNTc2MDB9.second-customer-signature", label: "Dad", slot: "new" });
+  if (g2.status !== 200) note("setup", `second Groww account: ${g2.body.slice(0, 200)}`);
   if (g.status !== 200) note("setup", `Groww connect: ${g.body.slice(0, 200)}`);
   await call("/api/admin/tickers", { symbol: "RELIANCE", market: "IN" });
   await call("/api/admin/tickers", { symbol: "SOXL", market: "US" });
@@ -33,6 +35,10 @@ const note = (where, what) => { const line = `${where}: ${what}`; if (!problems.
   await call("/api/broker/country", { country: "US" });
   const r = await call("/api/robinhood/signin", { username: "plain@example.com", password: "correct-horse-battery" });
   if (!/done/.test(r.body)) note("setup", `Robinhood sign-in: ${r.body.slice(0, 200)}`);
+  await call("/api/robinhood/signin", { username: "second@example.com", password: "correct-horse-battery", slot: "new" });
+  await page.waitForTimeout(3000);
+  const rs = await call("/api/robinhood/status");
+  if (!/"login2":\{[^}]*"logged_in":true/.test(rs.body.replace(/\s/g, ""))) note("setup", "the second Robinhood login did not connect");
   await call("/api/auto/SOXL", { action: "subscribe", amount: 600 });
   await call("/api/test-order", { payload: { ticker: "SOXL", action: "buy", quantity: 1 } });
   const secret = JSON.parse((await call("/api/admin/signal-secret")).body).secret;

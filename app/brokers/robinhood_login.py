@@ -43,6 +43,7 @@ happens the calls fail with a clear message rather than doing something else.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import datetime as dt
 import json
 import logging
@@ -127,6 +128,12 @@ def uses_login(data: dict[str, Any] | None) -> bool:
 def new_device_token() -> str:
     """A random device id in the shape Robinhood's own web app sends (a UUID)."""
     return str(uuid.UUID(bytes=secrets.token_bytes(16), version=4))
+
+
+def user_key(username: str) -> str:
+    """A fingerprint of the Robinhood email: enough to see that a sign-in is for a login that is
+    already connected, without storing the email itself."""
+    return hashlib.sha256(f"profitbridge:{str(username or '').strip().lower()}".encode("utf-8")).hexdigest()[:32]
 
 
 def mask_username(value: str) -> str:
@@ -1504,6 +1511,7 @@ async def sign_in(username: str, password: str, *, ask: Ask, tell: Tell | None =
         "logged_in_at": now,
         "device_token": device_token,
         "username": mask_username(username),
+        "user_key": user_key(username),          # tells two logins apart without keeping the email
         "server_url": API_BASE,
     }
 

@@ -24,6 +24,7 @@ import config
 from app import brokers
 from app.brokers import groww as groww_client
 from app.brokers import robinhood as rh_client
+from app.brokers import groww_multi as gw_multi
 from app.brokers import robinhood_both as rh_both
 from app.brokers import robinhood_login as rh_login
 from app.brokers.robinhood import LoginRequired
@@ -157,8 +158,7 @@ def _session_info(user: accounts.User | None) -> dict[str, Any]:
         info["user"] = user.public()
         info.update(brokers.public_info(user.id))
         robinhood = bool(rh_both.connected(user.id))        # either connection, or both
-        groww = accounts.groww_file(user.id).exists() and groww_client.connected(
-            groww_client.AuthStore(accounts.groww_file(user.id)).read())
+        groww = bool(gw_multi.connected(user.id))          # one Groww login or several
         info["robinhood_connected"] = robinhood
         info["robinhood_login_enabled"] = rh_login.ENABLED      # the email + password way is offered
         info["groww_connected"] = groww
@@ -180,18 +180,19 @@ async def _json(request: Request) -> dict[str, Any]:
 
 
 def _rh_connection_info(which: str) -> dict[str, Any]:
-    """The state of one of the two Robinhood connections. Never a token."""
+    """The state of one Robinhood connection. Never a token."""
     store = rh_both.stores()[which]
     data = store.read()
     if which == rh_both.AGENTIC and rh_login.uses_login(data):
         data = {}
     expires_at = store.expires_at() if data else None
     tokens = data.get("tokens") or {}
-    by_login = which == rh_both.LOGIN
+    by_login = rh_both.is_login(which)
     problems = getattr(_bridge().tokens, "problems", {}) if brokers.broker() == brokers.ROBINHOOD else {}
     return {
         "which": which,
         "label": rh_both.LABELS[which],
+        "is_login": by_login,
         "logged_in": bool(tokens.get("access_token")),
         "has_refresh_token": bool(tokens.get("refresh_token")),
         "token_expires_at": expires_at,
@@ -199,7 +200,7 @@ def _rh_connection_info(which: str) -> dict[str, Any]:
         "logged_in_at": data.get("logged_in_at"),
         "last_refresh_at": data.get("obtained_at"),
         "server_url": data.get("server_url") or (rh_login.API_BASE if by_login else config.ROBINHOOD_MCP_URL),
-        "username": (data.get("username") or "") if by_login else "",
+        "username": rh_login.mask_username(data.get("username") or "") if by_login else "",
         "problem": problems.get(which),
     }
 
@@ -207,10 +208,13 @@ def _rh_connection_info(which: str) -> dict[str, Any]:
 def _rh_token_info() -> dict[str, Any]:
     """Robinhood's login state. A person can have the Agentic connection, the email + password
     connection, or both; `connections` has each one, the top level describes them together."""
-    agentic, login = _rh_connection_info(rh_both.AGENTIC), _rh_connection_info(rh_both.LOGIN)
-    live = [c for c in (agentic, login) if c["logged_in"]]
+    every = {name: _rh_connection_info(name) for name in rh_both.NAMES}
+    agentic, login = every[rh_both.AGENTIC], every[rh_both.LOGIN]
+    live = [c for c in every.values() if c["logged_in"]]
     first = live[0] if live else agentic
-    method = "both" if len(live) == 2 else (live[0]["which"] if live else "agentic")
+    # "agentic" (OAuth, MCP), "login" (email + password) or "both" (more than one connection)
+    method = "both" if len(live) > 1 else (("login" if live[0]["is_login"] else "agentic") if live else "agentic")
+    logins = [c for c in live if c["is_login"]]
     return {
         "broker": brokers.ROBINHOOD,
         "broker_label": "Robinhood",
@@ -221,31 +225,36 @@ def _rh_token_info() -> dict[str, Any]:
         "logged_in_at": first["logged_in_at"],
         "last_refresh_at": first["last_refresh_at"],
         "server_url": first["server_url"],
-        # "agentic" (OAuth, MCP), "login" (email + password) or "both"
         "method": method,
         "method_label": " + ".join(c["label"] for c in live) or "Robinhood Agentic Trading",
-        "username": login["username"],
+        "username": (logins[0] if logins else login)["username"],
         "login_method_enabled": rh_login.ENABLED,
-        "connections": {rh_both.AGENTIC: agentic, rh_both.LOGIN: login},
+        # Agentic and the first login are always listed; further logins once they are connected
+        "connections": {name: c for name, c in every.items()
+                        if c["logged_in"] or name in (rh_both.AGENTIC, rh_both.LOGIN)},
+        "can_add_login": rh_login.ENABLED and rh_both.free_login() is not None,
+        "max_logins": len(rh_both.LOGINS),
     }
 
 
 def _rh_uses_login() -> bool:
     """True when this person has the email + password connection (alone or next to Agentic)."""
-    return brokers.broker() == brokers.ROBINHOOD and rh_both.LOGIN in rh_both.connected()
+    return brokers.broker() == brokers.ROBINHOOD and any(rh_both.is_login(name) for name in rh_both.connected())
 
 
 def _rh_has_agentic() -> bool:
     return brokers.broker() == brokers.ROBINHOOD and rh_both.AGENTIC in rh_both.connected()
 
 
-def _groww_token_info() -> dict[str, Any]:
-    store = groww_client.AuthStore()
+def _groww_connection_info(slot: str, store) -> dict[str, Any]:
+    """The state of one Groww login. Never a key or a token."""
     data = store.read()
     expires_at = store.expires_at()
+    problems = getattr(_bridge().tokens, "problems", {}) if brokers.broker() == brokers.GROWW else {}
     return {
-        "broker": brokers.GROWW,
-        "broker_label": "Groww",
+        "which": slot,
+        "account": gw_multi.account_of(slot),
+        "label": gw_multi.label_of(slot, data),
         "logged_in": bool(data.get("token")),
         "connected": groww_client.connected(data),
         # only the key flows can fetch a fresh token; a pasted one is replaced by hand
@@ -254,8 +263,34 @@ def _groww_token_info() -> dict[str, Any]:
         "token_expires_in": None if expires_at is None else int(expires_at - time.time()),
         "logged_in_at": data.get("connected_at"),
         "last_refresh_at": data.get("obtained_at"),
-        "server_url": groww_client.API_BASE,
+        "problem": problems.get(slot),
         **store.public(),
+        "label": gw_multi.label_of(slot, data),       # the name given, or "Groww", "Groww 2", ...
+        "label_given": bool(str(data.get("label") or "").strip()),
+    }
+
+
+def _groww_token_info() -> dict[str, Any]:
+    """Groww's login state. A person can connect several Groww logins; `accounts` has each one,
+    the top level describes the one that trades (or the first)."""
+    found = gw_multi.stores()
+    every = [_groww_connection_info(slot, store) for slot, store in found.items()]
+    live = [c for c in every if c["connected"]]
+    trading = gw_multi.trading_slot([c["which"] for c in live])
+    for c in every:
+        c["trading"] = c["which"] == trading
+    first = next((c for c in live if c["trading"]), every[0])
+    return {
+        **first,
+        "broker": brokers.GROWW,
+        "broker_label": "Groww",
+        "logged_in": bool(live),
+        "connected": bool(live),
+        "server_url": groww_client.API_BASE,
+        "accounts": live,
+        "trading_account": gw_multi.account_of(trading) if trading else None,
+        "can_add": gw_multi.free_slot() is not None,
+        "max_accounts": len(gw_multi.SLOTS),
     }
 
 
@@ -278,10 +313,10 @@ def _saved_tools() -> list[dict[str, Any]]:
         return groww_client.TOOLS
     # Robinhood: the tool list of the connection the trading account belongs to.
     which = rh_both.connected()
-    if which == [rh_both.LOGIN]:
+    if which and all(rh_both.is_login(name) for name in which):
         return rh_login.TOOLS
-    owner = getattr(_bridge().rh, "owner_cached", lambda _a: None)(_account_number()) if len(which) == 2 else None
-    if owner == rh_both.LOGIN:
+    owner = getattr(_bridge().rh, "owner_cached", lambda _a: None)(_account_number()) if len(which) > 1 else None
+    if owner and rh_both.is_login(owner):
         return rh_login.TOOLS
     return rh_client.load_saved_tools()
 
@@ -300,7 +335,8 @@ def _public_settings() -> dict[str, Any]:
 
 def _account_number() -> str | None:
     if brokers.broker() == brokers.GROWW:
-        return groww_client.ACCOUNT_NUMBER
+        slot = gw_multi.trading_slot(gw_multi.connected())
+        return gw_multi.account_of(slot or gw_multi.SLOTS[0])
     return config.ACCOUNT_NUMBER or _ctx["account_cache"].get("number")
 
 

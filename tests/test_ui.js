@@ -79,7 +79,8 @@ function check(name, cond, extra = "") {
   await page.waitForTimeout(2500);
   const bp = await page.textContent("body");
   check("Groww page opens", /Connected to Groww/i.test(bp), bp.slice(0, 200));
-  check("Groww page shows the exchange and product", /NSE/.test(bp) && /CNC/.test(bp));
+  check("Groww page has no exchange or product to choose", !(await page.$('select[aria-label="Exchange"]')) && !(await page.$('select[aria-label="Product"]')) && /nothing to choose/.test(bp));
+  check("Groww page offers to connect another account", !!(await page.$('[data-act="add-groww"]')));
   check("Groww page explains the limits", /Whole shares only/i.test(bp));
   await page.screenshot({ path: "shot-4-groww-page.png", fullPage: true });
 
@@ -346,6 +347,60 @@ function check(name, cond, extra = "") {
   const sw = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check("the page still fits a phone screen", sw <= 2, sw);
   await page.setViewportSize({ width: 1440, height: 900 });
+
+  // ---- a second Robinhood login next to the first
+  await page.click('a[data-page="robinhood"]');
+  await page.waitForTimeout(1500);
+  await page.click('.tabs button:has-text("Connection")');
+  await page.waitForTimeout(2500);
+  check("the Robinhood page offers to connect another login", !!(await page.$('[data-act="add-robinhood"]')));
+  await page.click('[data-act="add-robinhood"]');
+  await page.waitForTimeout(600);
+  check("the form says it is for another login", /Connect another Robinhood login/.test(await page.textContent(".result-card")));
+  await page.fill('.rh-signin input[name="rh-email"]', "second@example.com");
+  await page.fill('.rh-signin input[name="rh-password"]', "correct-horse-battery");
+  await page.click('.rh-signin button[type="submit"]');
+  await page.waitForTimeout(5000);
+  const two = await page.textContent("body");
+  check("both Robinhood logins are connected, each with its own panel", !!(await page.$('.rh-conn.on[data-conn="login"]')) && !!(await page.$('.rh-conn.on[data-conn="login2"]'))
+    && /se•••@example\.com/.test(two) && /2 connections are active/.test(two), two.slice(0, 300));
+  await page.screenshot({ path: "shot-19-two-robinhood.png", fullPage: true });
+  await page.click('.tabs button:has-text("Accounts")');
+  await page.waitForTimeout(3000);
+  const menu2 = await page.textContent("body");
+  check("the account menu has the second login's account too", /…3333/.test(menu2) && /…1111/.test(menu2), menu2.slice(0, 300));
+
+  // ---- a second Groww account next to the first
+  await page.click('.country-opt[data-country="IN"]');
+  await page.waitForTimeout(4000);
+  await page.click('[data-act="add-groww"]');
+  await page.waitForTimeout(600);
+  check("the Groww form asks for a name, not for an exchange", !!(await page.$('.groww-form input[name="groww-label"]')) && !/Exchange|Product/.test(await page.textContent(".groww-form")));
+  await page.fill(".groww-form textarea", "eyJhbGciOiJFUzI1NiJ9.eyJleHAiOjQ4ODMyNTc2MDB9.second-customer-signature");
+  await page.fill('.groww-form input[name="groww-label"]', "Dad");
+  await page.click('.groww-form button[type="submit"]');
+  await page.waitForTimeout(4500);
+  const gw2 = await page.textContent("body");
+  check("both Groww accounts are connected, each with its own panel", (await page.$$(".rh-conn.on")).length === 2 && /Dad/.test(gw2) && /2 Groww accounts are connected/.test(gw2), gw2.slice(0, 300));
+  check("every Groww account shows a name, and the rename box stays closed until asked for", /Groww/.test(await page.textContent('.rh-conn[data-conn="groww"] .rh-conn-head'))
+    && (await page.$$eval('.rh-conn input[aria-label="Account name"]', (els) => els.every((e) => e.offsetParent === null))));
+  check("the first one is the trading account", /Trading account/.test(await page.textContent('.rh-conn[data-conn="groww"]')) && !!(await page.$('.rh-conn[data-conn="groww2"] [data-act="trade-with"]')));
+  await page.screenshot({ path: "shot-20-two-groww.png", fullPage: true });
+  await page.click('.rh-conn[data-conn="groww2"] [data-act="trade-with"]');
+  await page.waitForTimeout(500);
+  await page.click('.modal button:has-text("Use this account")');
+  await page.waitForTimeout(3500);
+  check("the second Groww account can be made the trading account", /Trading account/.test(await page.textContent('.rh-conn[data-conn="groww2"]')));
+  await page.click('a[data-page="dashboard"]');
+  await page.waitForTimeout(4000);
+  const dash2 = await page.textContent("body");
+  check("the dashboard shows the second Groww account", /50,000\.75/.test(dash2), (dash2.match(/Cash.{0,40}/) || [])[0]);
+  await page.click('a[data-page="auto"]');
+  await page.waitForTimeout(3500);
+  const autoText = await page.textContent("body");
+  check("the Auto trading page offers both Groww accounts", /Dad/.test(autoText), autoText.slice(0, 300));
+  const wide2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  check("nothing scrolls sideways", wide2 <= 2, wide2);
 
   check("no JavaScript errors anywhere", errors.length === 0, errors.slice(0, 3).join(" | "));
 

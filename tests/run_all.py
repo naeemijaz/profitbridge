@@ -5,7 +5,7 @@ Run every test.
 
 It starts a stand-in Groww server on port 9123 and a stand-in Robinhood server on
 port 9124, so nothing touches the real api.groww.in or api.robinhood.com, runs the
-eight Python suites, and then the two browser suites if Node and Playwright are installed. Each suite uses its own port and wipes storage/ first,
+nine Python suites, and then the two browser suites if Node and Playwright are installed. Each suite uses its own port and wipes storage/ first,
 so your real data is never involved.
 """
 from __future__ import annotations
@@ -29,6 +29,7 @@ SUITES = [
     ("Webhook: no signal is lost", "test_webhook.py"),
     ("Users: who each account is", "test_users.py"),
     ("Two countries, one person", "test_countries.py"),
+    ("Several logins of one broker", "test_multi.py"),
 ]
 
 MOCKS = (("mock_groww:app", 9123, "/debug/orders", "Groww"), ("mock_robinhood:app", 9124, "/debug/state", "Robinhood"))

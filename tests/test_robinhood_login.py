@@ -413,7 +413,7 @@ async def part_one():
           and mock_state()["orders"][-1]["account_number"] == "8RA22222", entry.get("error"))
     check("the keep-alive looks after both logins", await bridge.tokens.refresh_if_expiring(900) is False and not bridge.tokens.problems)
     out = rh_client.result_to_dict(await session.call_tool("get_portfolio", {"account_number": "ZZZ00000"}))
-    check("an account in neither connection is an error, not a crash", out["is_error"] and "not in either connection" in out["content"][0], out)
+    check("an account in neither connection is an error, not a crash", out["is_error"] and "not in any of your connections" in out["content"][0], out)
     rh_client.AuthStore().clear()                       # the Agentic connection is disconnected
     session.forget()
     check("disconnecting one leaves the other working", rh_both.connected() == ["login"]

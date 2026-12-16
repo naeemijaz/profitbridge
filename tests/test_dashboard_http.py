@@ -57,7 +57,7 @@ try:
 
     r = client.get(f"{BASE}/api/groww/status").json()
     check("groww not connected yet", r["logged_in"] is False and r["connected"] is False)
-    check("groww page lists exchanges and products", r["exchanges"] == ["NSE", "BSE"] and "CNC" in r["products"])
+    check("groww page: no account yet, another one can be added", r["accounts"] == [] and r["can_add"] is True and "exchanges" not in r, r)
 
     r = client.post(f"{BASE}/api/groww/connect", json={"mode": "approval", "api_key": "test-api-key-123456",
                                                        "api_secret": "a-wrong-secret-value", "exchange": "NSE", "product": "CNC"})
@@ -97,9 +97,9 @@ try:
     check("the session says Groww is connected", session.get("groww_connected") is True, session.get("groww_connected"))
     check("the session says the broker is connected", session.get("broker_connected") is True, session.get("broker_connected"))
     r2 = client.post(f"{BASE}/api/groww/settings", json={"exchange": "BSE", "product": "MIS"})
-    check("exchange and product can be saved on a token connection",
-          r2.status_code == 200 and r2.json()["exchange"] == "BSE", r2.text[:200])
-    client.post(f"{BASE}/api/groww/settings", json={"exchange": "NSE", "product": "CNC"})
+    check("there is no exchange or product to choose any more", r2.status_code in (404, 405), r2.status_code)
+    check("the status lists the one connected Groww account", [a["account"] for a in status["accounts"]] == ["GROWW"]
+          and status["trading_account"] == "GROWW", status.get("accounts"))
 
     r = client.post(f"{BASE}/api/groww/refresh")
     check("renewing a pasted token is refused clearly", r.status_code in (200, 400, 401), r.status_code)

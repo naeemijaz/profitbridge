@@ -179,7 +179,7 @@ async def admin_user_detail(user_id: int):
         "country": info["code"], "country_label": info["label"], "broker_label": info["broker_label"],
         "country_chosen": bool(detail["country"]),
         "robinhood": rh_both.connected(user_id),            # [], ["agentic"], ["login"] or both
-        "groww": accounts.groww_file(user_id).exists(),
+        "groww": accounts._any_login(user_id, robinhood=False),
         "connected": accounts.broker_file(user_id).exists(),
     }
     detail.update(await asyncio.to_thread(_user_trading, user_id))
